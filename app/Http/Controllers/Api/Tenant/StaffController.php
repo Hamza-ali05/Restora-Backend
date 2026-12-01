@@ -76,7 +76,7 @@ class StaffController extends Controller
             'role' => ['sometimes', 'required', Rule::in($this->staffRoles())],
         ]);
 
-        if ($staff->role === UserRole::TenantOwner && isset($data['role'])) {
+        if ($staff->role === UserRole::SuperAdmin && isset($data['role'])) {
             unset($data['role']);
         }
 
@@ -94,7 +94,7 @@ class StaffController extends Controller
     {
         $this->assertTenantStaff($staff);
 
-        if ($staff->role === UserRole::TenantOwner) {
+        if ($staff->role === UserRole::SuperAdmin) {
             abort(422, 'Cannot delete the restaurant owner.');
         }
 
@@ -124,7 +124,7 @@ class StaffController extends Controller
             'mobile_number' => $user->mobile_number,
             'role' => $user->role->value,
             'role_label' => match ($user->role) {
-                UserRole::TenantOwner => 'Restaurant Owner',
+                UserRole::SuperAdmin => 'Restaurant Owner',
                 UserRole::Admin => 'Restaurant Admin',
                 UserRole::Manager => 'Floor Manager',
                 UserRole::Kitchen => 'Kitchen',

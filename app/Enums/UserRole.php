@@ -5,12 +5,25 @@ namespace App\Enums;
 enum UserRole: string
 {
     case PlatformSuperAdmin = 'platform_super_admin';
-    case TenantOwner = 'tenant_owner';
+    case SuperAdmin = 'super_admin';
     case Admin = 'admin';
     case Manager = 'manager';
-    case Waiter = 'waiter';
     case Kitchen = 'kitchen';
+    case Waiter = 'waiter';
     case Customer = 'customer';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::PlatformSuperAdmin => 'Platform Super Admin',
+            self::SuperAdmin => 'Super Admin',
+            self::Admin => 'Admin',
+            self::Manager => 'Manager',
+            self::Kitchen => 'Kitchen Staff',
+            self::Waiter => 'Waiter',
+            self::Customer => 'Customers',
+        };
+    }
 
     public function isPlatformRole(): bool
     {

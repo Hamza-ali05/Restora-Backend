@@ -50,11 +50,11 @@ class UserFactory extends Factory
         ]);
     }
 
-    public function tenantOwner(?Tenant $tenant = null): static
+    public function superAdmin(?Tenant $tenant = null): static
     {
         return $this->state(fn (array $attributes) => [
             'tenant_id' => $tenant?->id ?? Tenant::factory(),
-            'role' => UserRole::TenantOwner,
+            'role' => UserRole::SuperAdmin,
         ]);
     }
 }

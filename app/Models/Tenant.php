@@ -22,14 +22,27 @@ class Tenant extends Model
         'contact_number',
         'other_contact_number',
         'email',
-        'location',
+        'address_line_1',
+        'address_line_2',
+        'contact_person_name',
+        'owner_name',
+        'owner_cnic',
         'logo',
+        'signed_agreement_path',
+        'signed_agreement_uploaded_at',
         'is_active',
     ];
 
     public function logoUrl(): ?string
     {
         return $this->logo ? url('storage/'.$this->logo) : null;
+    }
+
+    public function signedAgreementUrl(): ?string
+    {
+        return $this->signed_agreement_path
+            ? "/api/platform/tenants/{$this->id}/agreement/signed"
+            : null;
     }
 
     /**
@@ -39,6 +52,7 @@ class Tenant extends Model
     {
         return [
             'is_active' => 'boolean',
+            'signed_agreement_uploaded_at' => 'datetime',
         ];
     }
 

@@ -14,7 +14,6 @@ class DatabaseSeeder extends Seeder
         $this->call([
             PlatformSuperAdminSeeder::class,
             SubscriptionPlanSeeder::class,
-            BlinkRestaurantSeeder::class,
         ]);
     }
 }

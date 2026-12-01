@@ -189,7 +189,7 @@ class OrderWorkflow
     protected function assertTransition(OrderStatus $from, OrderStatus $to, UserRole $role): void
     {
         $allowed = match ($role) {
-            UserRole::Manager, UserRole::TenantOwner, UserRole::Admin => [
+            UserRole::Manager, UserRole::SuperAdmin, UserRole::Admin => [
                 OrderStatus::Pending->value => [OrderStatus::Accepted, OrderStatus::Cancelled],
             ],
             UserRole::Kitchen => [

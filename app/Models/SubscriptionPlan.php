@@ -17,8 +17,10 @@ class SubscriptionPlan extends Model
         'name',
         'slug',
         'price_monthly',
+        'price_yearly',
         'currency',
         'features',
+        'default_discount_percent',
         'is_active',
     ];
 
@@ -29,7 +31,9 @@ class SubscriptionPlan extends Model
     {
         return [
             'price_monthly' => 'decimal:2',
+            'price_yearly' => 'decimal:2',
             'features' => 'array',
+            'default_discount_percent' => 'decimal:2',
             'is_active' => 'boolean',
         ];
     }
@@ -37,5 +41,12 @@ class SubscriptionPlan extends Model
     public function subscriptions(): HasMany
     {
         return $this->hasMany(TenantSubscription::class);
+    }
+
+    public function priceForPeriod(string $billingPeriod): float
+    {
+        return $billingPeriod === 'yearly'
+            ? (float) $this->price_yearly
+            : (float) $this->price_monthly;
     }
 }

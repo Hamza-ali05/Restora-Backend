@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\SupportMessage;
-use App\Support\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -18,10 +17,13 @@ class ContactController extends Controller
             'message' => ['required', 'string', 'max:5000'],
         ]);
 
+        // Always persist platform contact submissions for the support inbox.
         $message = SupportMessage::query()->create([
-            ...$data,
+            'name' => $data['name'],
+            'email' => $data['email'],
+            'message' => $data['message'],
             'status' => 'new',
-            'tenant_id' => TenantContext::tenant()?->id,
+            'tenant_id' => null,
         ]);
 
         return response()->json([

@@ -26,7 +26,11 @@ class TenantFactory extends Factory
             'contact_number' => fake()->numerify('03#########'),
             'other_contact_number' => fake()->optional()->numerify('03#########'),
             'email' => fake()->unique()->companyEmail(),
-            'location' => fake()->city(),
+            'address_line_1' => fake()->streetAddress(),
+            'address_line_2' => fake()->optional()->secondaryAddress(),
+            'contact_person_name' => fake()->name(),
+            'owner_name' => fake()->name(),
+            'owner_cnic' => fake()->optional()->numerify('#####-#######-#'),
             'logo' => null,
             'is_active' => true,
         ];

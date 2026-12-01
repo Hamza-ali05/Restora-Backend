@@ -19,6 +19,9 @@ class TenantSubscription extends Model
     protected $fillable = [
         'tenant_id',
         'subscription_plan_id',
+        'billing_period',
+        'discount_percent',
+        'amount',
         'status',
         'starts_at',
         'ends_at',
@@ -32,6 +35,8 @@ class TenantSubscription extends Model
     {
         return [
             'status' => SubscriptionStatus::class,
+            'discount_percent' => 'decimal:2',
+            'amount' => 'decimal:2',
             'starts_at' => 'datetime',
             'ends_at' => 'datetime',
             'renews_at' => 'datetime',
@@ -46,5 +51,27 @@ class TenantSubscription extends Model
     public function payments(): HasMany
     {
         return $this->hasMany(SubscriptionPayment::class);
+    }
+
+    /**
+     * Recurring charge for the next billing cycle.
+     * Uses the stored discounted amount while a discount remains set;
+     * otherwise falls back to the plan list price for the billing period.
+     */
+    public function recurringAmount(?SubscriptionPlan $plan = null): float
+    {
+        $discount = (float) $this->discount_percent;
+
+        if ($discount > 0 && $this->amount !== null) {
+            return (float) $this->amount;
+        }
+
+        $resolvedPlan = $plan ?? $this->plan;
+
+        if (! $resolvedPlan) {
+            return (float) ($this->amount ?? 0);
+        }
+
+        return $resolvedPlan->priceForPeriod($this->billing_period ?: 'monthly');
     }
 }

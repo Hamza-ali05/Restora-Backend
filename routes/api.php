@@ -4,8 +4,10 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\ContactController;
 use App\Http\Controllers\Api\Platform\ConfirmPasswordController;
 use App\Http\Controllers\Api\Platform\DashboardController;
-use App\Http\Controllers\Api\Platform\ProfileController;
+use App\Http\Controllers\Api\Platform\SubscriptionPlanController;
+use App\Http\Controllers\Api\ProfileController;
 use App\Http\Controllers\Api\Platform\SupportMessageController;
+use App\Http\Controllers\Api\Platform\TenantAgreementController;
 use App\Http\Controllers\Api\Platform\TenantController;
 use App\Http\Controllers\Api\Public\GameController as PublicGameController;
 use App\Http\Controllers\Api\Public\MenuController as PublicMenuController;
@@ -35,6 +37,7 @@ Route::middleware('tenant')->prefix('public')->group(function () {
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/auth/logout', [AuthController::class, 'logout']);
+    Route::match(['patch', 'post'], '/profile', [ProfileController::class, 'update']);
 
     Route::prefix('platform')
         ->middleware('role:platform_super_admin')
@@ -49,16 +52,25 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/tenants/{tenant}/activate', [TenantController::class, 'activate']);
             Route::post('/tenants/{tenant}/deactivate', [TenantController::class, 'deactivate']);
 
+            Route::get('/tenants/{tenant}/agreement', [TenantAgreementController::class, 'show']);
+            Route::get('/tenants/{tenant}/agreement/preview', [TenantAgreementController::class, 'preview']);
+            Route::get('/tenants/{tenant}/agreement/pdf', [TenantAgreementController::class, 'pdf']);
+            Route::get('/tenants/{tenant}/agreement/signed', [TenantAgreementController::class, 'downloadSigned']);
+            Route::post('/tenants/{tenant}/agreement/signed', [TenantAgreementController::class, 'uploadSigned']);
+
+            Route::get('/subscription-plans', [SubscriptionPlanController::class, 'index']);
+            Route::patch('/subscription-plans/{subscriptionPlan}', [SubscriptionPlanController::class, 'update']);
+
             Route::get('/support-messages', [SupportMessageController::class, 'index']);
+            Route::get('/support-messages/unread-count', [SupportMessageController::class, 'unreadCount']);
             Route::get('/support-messages/{supportMessage}', [SupportMessageController::class, 'show']);
             Route::patch('/support-messages/{supportMessage}', [SupportMessageController::class, 'update']);
 
-            Route::match(['patch', 'post'], '/profile', [ProfileController::class, 'update']);
             Route::post('/confirm-password', ConfirmPasswordController::class);
         });
 
     Route::middleware('tenant')->prefix('tenant')->group(function () {
-        Route::middleware('role:tenant_owner,admin')->group(function () {
+        Route::middleware('role:super_admin,admin')->group(function () {
             Route::get('/dashboard', TenantDashboardController::class);
 
             Route::get('/staff', [StaffController::class, 'index']);
@@ -84,7 +96,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/orders/{order}', [TenantOrderController::class, 'show']);
         });
 
-        Route::middleware('role:manager,tenant_owner,admin')->group(function () {
+        Route::middleware('role:manager,super_admin,admin')->group(function () {
             Route::get('/floor/orders', [TenantOrderController::class, 'index']);
             Route::post('/floor/orders/{order}/transition', [TenantOrderController::class, 'transition']);
         });

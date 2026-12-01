@@ -63,7 +63,7 @@ class DashboardController extends Controller
             ->count();
         $operatorsOps = User::query()
             ->whereIn('role', [
-                UserRole::TenantOwner,
+                UserRole::SuperAdmin,
                 UserRole::Admin,
                 UserRole::Manager,
             ])
@@ -73,7 +73,7 @@ class DashboardController extends Controller
 
         $recentTenants = Tenant::query()
             ->with(['users' => fn ($query) => $query
-                ->where('role', UserRole::TenantOwner)
+                ->where('role', UserRole::SuperAdmin)
                 ->orderBy('created_at')
                 ->limit(1)])
             ->orderByDesc('created_at')
@@ -265,12 +265,12 @@ class DashboardController extends Controller
             'name' => $tenant->name,
             'slug' => $tenant->slug,
             'email' => $tenant->email,
-            'location' => $tenant->location,
+            'location' => $tenant->address_line_1,
             'logo' => $tenant->logoUrl(),
             'is_active' => $tenant->is_active,
             'url' => $tenant->url(),
             'subdomain' => parse_url($tenant->url(), PHP_URL_HOST) ?: $tenant->slug,
-            'type' => $tenant->location ?: 'Restaurant',
+            'type' => $tenant->address_line_1 ?: 'Restaurant',
             'owner_name' => $owner ? $owner->fullName() : $tenant->name,
             'owner_email' => $owner?->email ?? $tenant->email,
             'status' => $status,
