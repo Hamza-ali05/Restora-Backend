@@ -47,6 +47,34 @@ class Tenant extends Model
         return $this->hasMany(User::class);
     }
 
+    public function subscriptions(): HasMany
+    {
+        return $this->hasMany(TenantSubscription::class);
+    }
+
+    public function diningTables(): HasMany
+    {
+        return $this->hasMany(DiningTable::class);
+    }
+
+    public function menuCategories(): HasMany
+    {
+        return $this->hasMany(MenuCategory::class);
+    }
+
+    public function orders(): HasMany
+    {
+        return $this->hasMany(Order::class);
+    }
+
+    public function activeSubscription(): ?TenantSubscription
+    {
+        return $this->subscriptions()
+            ->whereIn('status', ['active', 'past_due', 'trialing'])
+            ->latest('starts_at')
+            ->first();
+    }
+
     public static function makeSlug(string $restaurantName): string
     {
         $slug = Str::slug($restaurantName);

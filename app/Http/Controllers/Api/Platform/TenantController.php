@@ -2,9 +2,14 @@
 
 namespace App\Http\Controllers\Api\Platform;
 
+use App\Enums\PaymentStatus;
+use App\Enums\SubscriptionStatus;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
+use App\Models\SubscriptionPayment;
+use App\Models\SubscriptionPlan;
 use App\Models\Tenant;
+use App\Models\TenantSubscription;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -88,6 +93,36 @@ class TenantController extends Controller
                     'role' => UserRole::TenantOwner,
                     'email_verified_at' => now(),
                 ]);
+
+                $plan = SubscriptionPlan::query()
+                    ->where('slug', 'growth')
+                    ->where('is_active', true)
+                    ->first()
+                    ?? SubscriptionPlan::query()->where('is_active', true)->orderBy('price_monthly')->first();
+
+                if ($plan) {
+                    $subscription = TenantSubscription::query()->create([
+                        'tenant_id' => $tenant->id,
+                        'subscription_plan_id' => $plan->id,
+                        'status' => SubscriptionStatus::Active,
+                        'starts_at' => now(),
+                        'ends_at' => now()->addMonth(),
+                        'renews_at' => now()->addMonth(),
+                    ]);
+
+                    SubscriptionPayment::query()->create([
+                        'tenant_id' => $tenant->id,
+                        'tenant_subscription_id' => $subscription->id,
+                        'amount' => $plan->price_monthly,
+                        'currency' => $plan->currency,
+                        'period_start' => now()->toDateString(),
+                        'period_end' => now()->addMonth()->toDateString(),
+                        'paid_at' => now(),
+                        'due_at' => now()->addMonth(),
+                        'status' => PaymentStatus::Paid,
+                        'note' => 'Initial subscription payment',
+                    ]);
+                }
 
                 return compact('tenant', 'owner');
             });
