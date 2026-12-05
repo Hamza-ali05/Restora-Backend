@@ -60,6 +60,10 @@ class Tenant extends Model
                 $tenant->restaurant_qr_token = (string) Str::uuid();
             }
         });
+
+        static::created(function (Tenant $tenant): void {
+            TenantPaymentMethod::seedDefaultsFor((string) $tenant->id);
+        });
     }
 
     public function logoUrl(): ?string
@@ -164,6 +168,11 @@ class Tenant extends Model
     public function menuCategories(): HasMany
     {
         return $this->hasMany(MenuCategory::class);
+    }
+
+    public function paymentMethods(): HasMany
+    {
+        return $this->hasMany(TenantPaymentMethod::class);
     }
 
     public function orders(): HasMany

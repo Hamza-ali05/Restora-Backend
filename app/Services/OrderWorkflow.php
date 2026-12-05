@@ -12,9 +12,12 @@ use App\Enums\RejectionReasonCode;
 use App\Enums\SessionStatus;
 use App\Enums\UserRole;
 use App\Events\OrderCancelled;
+use App\Models\MenuAddon;
+use App\Models\MenuDeal;
 use App\Models\MenuItem;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\OrderItemAddon;
 use App\Models\OrderPayment;
 use App\Models\OrderStatusEvent;
 use App\Models\TableSession;
@@ -38,7 +41,7 @@ class OrderWorkflow
     ) {}
 
     /**
-     * @param  list<array{menu_item_id: string, quantity: int, notes?: string|null}>  $lines
+     * @param  list<array{menu_item_id?: string|null, menu_deal_id?: string|null, quantity: int, notes?: string|null, addon_ids?: list<string>}>  $lines
      */
     public function place(
         TableSession $session,
@@ -94,24 +97,34 @@ class OrderWorkflow
             ]);
 
             foreach ($priced['lines'] as $row) {
-                OrderItem::query()->create([
+                $addons = $row['addons'] ?? [];
+                unset($row['addons']);
+                $orderItem = OrderItem::query()->create([
                     'tenant_id' => $session->tenant_id,
                     'order_id' => $order->id,
                     ...$row,
                 ]);
+                foreach ($addons as $addonRow) {
+                    OrderItemAddon::query()->create([
+                        'tenant_id' => $session->tenant_id,
+                        'order_item_id' => $orderItem->id,
+                        'menu_addon_id' => $addonRow['menu_addon_id'],
+                        'name' => $addonRow['name'],
+                        'unit_price' => $addonRow['unit_price'],
+                    ]);
+                }
             }
 
+            $settlesNow = $paymentMethod->settlesImmediately();
             OrderPayment::query()->create([
                 'tenant_id' => $session->tenant_id,
                 'order_id' => $order->id,
                 'method' => $paymentMethod,
                 'amount' => $priced['total'],
                 'currency' => 'PKR',
-                'status' => $paymentMethod === PaymentMethod::PayAtTable
-                    ? PaymentStatus::Pending
-                    : PaymentStatus::Paid,
+                'status' => $settlesNow ? PaymentStatus::Paid : PaymentStatus::Pending,
                 'reference' => strtoupper(substr($paymentMethod->value, 0, 3)).'-'.substr($order->id, 0, 8),
-                'paid_at' => $paymentMethod === PaymentMethod::PayAtTable ? null : now(),
+                'paid_at' => $settlesNow ? now() : null,
             ]);
 
             $this->recordEvent($order, null, OrderStatus::Pending, null, [
@@ -355,9 +368,9 @@ class OrderWorkflow
     }
 
     /**
-     * @param  list<array{menu_item_id: string, quantity: int, notes?: string|null}>  $lines
+     * @param  list<array{menu_item_id?: string|null, menu_deal_id?: string|null, quantity: int, notes?: string|null, addon_ids?: list<string>}>  $lines
      * @return array{
-     *   lines: list<array{menu_item_id: string, name: string, quantity: int, unit_price: float|string, line_total: float, notes: ?string}>,
+     *   lines: list<array{menu_item_id: ?string, menu_deal_id: ?string, name: string, quantity: int, unit_price: float|string, line_total: float, notes: ?string, addons?: list<array{menu_addon_id: string, name: string, unit_price: float}>}>,
      *   subtotal: float,
      *   tax: float,
      *   total: float,
@@ -366,38 +379,132 @@ class OrderWorkflow
      */
     public function priceLines(array $lines, ?Tenant $tenant = null): array
     {
-        $menuIds = array_column($lines, 'menu_item_id');
-        $menuItems = MenuItem::query()
-            ->whereIn('id', $menuIds)
-            ->where('is_available', true)
-            ->get()
-            ->keyBy('id');
+        $menuIds = array_values(array_filter(array_column($lines, 'menu_item_id')));
+        $dealIds = array_values(array_filter(array_column($lines, 'menu_deal_id')));
+
+        $menuItems = $menuIds === []
+            ? collect()
+            : MenuItem::query()
+                ->whereIn('id', $menuIds)
+                ->where('is_available', true)
+                ->with(['addons' => fn ($q) => $q->where('is_available', true)])
+                ->get()
+                ->keyBy('id');
+
+        $deals = $dealIds === []
+            ? collect()
+            : MenuDeal::query()
+                ->whereIn('id', $dealIds)
+                ->where('is_available', true)
+                ->with(['items' => fn ($q) => $q->where('is_available', true)])
+                ->get()
+                ->keyBy('id');
 
         $subtotal = 0.0;
         $maxPrep = 12;
         $normalized = [];
 
         foreach ($lines as $line) {
-            $item = $menuItems->get($line['menu_item_id']);
+            $dealId = $line['menu_deal_id'] ?? null;
+            $itemId = $line['menu_item_id'] ?? null;
+            $qty = max(1, (int) $line['quantity']);
+
+            if (is_string($dealId) && $dealId !== '') {
+                $deal = $deals->get($dealId);
+                if (! $deal || $deal->items->count() < 2) {
+                    throw ValidationException::withMessages([
+                        'items' => ['One or more deals are unavailable.'],
+                    ]);
+                }
+
+                $unitPrice = (float) $deal->price;
+                $lineTotal = round($unitPrice * $qty, 2);
+                $subtotal += $lineTotal;
+                $maxPrep = max(
+                    $maxPrep,
+                    (int) $deal->items->max(fn (MenuItem $item) => (int) $item->prep_minutes) ?: 12
+                );
+
+                $includes = $deal->items->pluck('name')->implode(', ');
+                $guestNotes = trim((string) ($line['notes'] ?? ''));
+                $notes = $guestNotes !== ''
+                    ? $guestNotes.' · Includes: '.$includes
+                    : 'Includes: '.$includes;
+
+                $normalized[] = [
+                    'menu_item_id' => null,
+                    'menu_deal_id' => $deal->id,
+                    'name' => $deal->name,
+                    'quantity' => $qty,
+                    'unit_price' => $unitPrice,
+                    'line_total' => $lineTotal,
+                    'notes' => $notes,
+                    'addons' => [],
+                ];
+
+                continue;
+            }
+
+            $item = $menuItems->get($itemId);
             if (! $item) {
                 throw ValidationException::withMessages([
                     'items' => ['One or more menu items are unavailable.'],
                 ]);
             }
 
-            $qty = max(1, (int) $line['quantity']);
             $unitPrice = $item->effectivePrice();
-            $lineTotal = round($unitPrice * $qty, 2);
+            $allowedAddonIds = $item->addons->pluck('id')->all();
+            $requestedAddonIds = array_values(array_unique(array_filter(
+                $line['addon_ids'] ?? [],
+                fn ($id) => is_string($id) && $id !== ''
+            )));
+
+            $addonRows = [];
+            $addonsTotal = 0.0;
+            if ($requestedAddonIds !== []) {
+                $invalid = array_diff($requestedAddonIds, $allowedAddonIds);
+                if ($invalid !== []) {
+                    throw ValidationException::withMessages([
+                        'items' => ['One or more addons are not offered with this item.'],
+                    ]);
+                }
+
+                $addons = MenuAddon::query()
+                    ->whereIn('id', $requestedAddonIds)
+                    ->where('is_available', true)
+                    ->get()
+                    ->keyBy('id');
+
+                foreach ($requestedAddonIds as $addonId) {
+                    $addon = $addons->get($addonId);
+                    if (! $addon) {
+                        throw ValidationException::withMessages([
+                            'items' => ['One or more addons are unavailable.'],
+                        ]);
+                    }
+                    $addonPrice = (float) $addon->price;
+                    $addonsTotal += $addonPrice;
+                    $addonRows[] = [
+                        'menu_addon_id' => $addon->id,
+                        'name' => $addon->name,
+                        'unit_price' => $addonPrice,
+                    ];
+                }
+            }
+
+            $lineTotal = round(($unitPrice + $addonsTotal) * $qty, 2);
             $subtotal += $lineTotal;
             $maxPrep = max($maxPrep, (int) $item->prep_minutes);
 
             $normalized[] = [
                 'menu_item_id' => $item->id,
+                'menu_deal_id' => null,
                 'name' => $item->name,
                 'quantity' => $qty,
                 'unit_price' => $unitPrice,
                 'line_total' => $lineTotal,
                 'notes' => $line['notes'] ?? null,
+                'addons' => $addonRows,
             ];
         }
 

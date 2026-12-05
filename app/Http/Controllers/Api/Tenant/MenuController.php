@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Api\Tenant;
 
 use App\Contracts\ActivityRecorder;
 use App\Http\Controllers\Controller;
+use App\Models\MenuAddon;
 use App\Models\MenuCategory;
+use App\Models\MenuDeal;
 use App\Models\MenuItem;
 use App\Support\TenantContext;
 use Illuminate\Http\JsonResponse;
@@ -23,7 +25,12 @@ class MenuController extends Controller
     public function index(): JsonResponse
     {
         $categories = MenuCategory::query()
-            ->with(['items' => fn ($q) => $q->orderByDesc('is_starred')->orderBy('sort_order')])
+            ->with([
+                'items' => fn ($q) => $q
+                    ->with(['addons' => fn ($aq) => $aq->orderBy('sort_order')->orderBy('name')])
+                    ->orderByDesc('is_starred')
+                    ->orderBy('sort_order'),
+            ])
             ->orderBy('sort_order')
             ->get()
             ->map(fn (MenuCategory $category) => [
@@ -34,7 +41,47 @@ class MenuController extends Controller
                 'items' => $category->items->map(fn (MenuItem $item) => $this->itemPayload($item))->values()->all(),
             ]);
 
-        return response()->json(['categories' => $categories]);
+        $addons = MenuAddon::query()
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get()
+            ->map(fn (MenuAddon $addon) => [
+                'id' => $addon->id,
+                'name' => $addon->name,
+                'price' => (float) $addon->price,
+                'currency' => $addon->currency,
+                'is_available' => (bool) $addon->is_available,
+                'sort_order' => $addon->sort_order,
+            ]);
+
+        $deals = MenuDeal::query()
+            ->with(['items' => fn ($q) => $q->orderBy('name')])
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get()
+            ->map(fn (MenuDeal $deal) => [
+                'id' => $deal->id,
+                'name' => $deal->name,
+                'description' => $deal->description,
+                'price' => (float) $deal->price,
+                'currency' => $deal->currency,
+                'is_available' => (bool) $deal->is_available,
+                'sort_order' => $deal->sort_order,
+                'item_ids' => $deal->items->pluck('id')->values()->all(),
+                'items' => $deal->items->map(fn (MenuItem $item) => [
+                    'id' => $item->id,
+                    'name' => $item->name,
+                    'price' => (float) $item->price,
+                    'currency' => $item->currency,
+                    'is_available' => (bool) $item->is_available,
+                ])->values()->all(),
+            ]);
+
+        return response()->json([
+            'categories' => $categories,
+            'addons' => $addons,
+            'deals' => $deals,
+        ]);
     }
 
     public function storeCategory(Request $request): JsonResponse
@@ -113,6 +160,8 @@ class MenuController extends Controller
             'is_starred' => ['sometimes', 'boolean'],
             'sort_order' => ['nullable', 'integer', 'min:0'],
             'image' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:2048'],
+            'addon_ids' => ['nullable', 'array'],
+            'addon_ids.*' => ['uuid', Rule::exists('menu_addons', 'id')->where('tenant_id', TenantContext::id())],
         ]);
 
         $isStarred = $this->toBool($data['is_starred'] ?? false);
@@ -140,6 +189,10 @@ class MenuController extends Controller
             'image_path' => $imagePath,
         ]);
 
+        $addonIds = $this->normalizeAddonIds($request);
+        $item->addons()->sync($addonIds);
+        $item->load(['addons' => fn ($q) => $q->orderBy('sort_order')->orderBy('name')]);
+
         $this->activity->record('menu.item_created', $item, [
             'name' => $item->name,
             'menu_category_id' => $item->menu_category_id,
@@ -147,6 +200,7 @@ class MenuController extends Controller
             'discount_percent' => $item->discount_percent !== null ? (float) $item->discount_percent : null,
             'is_specialty' => (bool) $item->is_specialty,
             'is_starred' => (bool) $item->is_starred,
+            'addon_ids' => $addonIds,
         ]);
 
         return response()->json(['item' => $this->itemPayload($item)], 201);
@@ -166,6 +220,8 @@ class MenuController extends Controller
             'is_starred' => ['sometimes', 'boolean'],
             'sort_order' => ['nullable', 'integer', 'min:0'],
             'image' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:2048'],
+            'addon_ids' => ['nullable', 'array'],
+            'addon_ids.*' => ['uuid', Rule::exists('menu_addons', 'id')->where('tenant_id', TenantContext::id())],
         ]);
 
         $before = $menuItem->only([
@@ -173,7 +229,7 @@ class MenuController extends Controller
         ]);
         $before['price'] = (float) $before['price'];
         $before['discount_percent'] = $before['discount_percent'] !== null ? (float) $before['discount_percent'] : null;
-        unset($data['image']);
+        unset($data['image'], $data['addon_ids']);
         if (array_key_exists('discount_percent', $data)) {
             $data['discount_percent'] = $this->normalizeDiscountPercent($data['discount_percent']);
         }
@@ -196,6 +252,14 @@ class MenuController extends Controller
         }
 
         $menuItem->save();
+
+        $addonIds = null;
+        if ($request->boolean('sync_addons') || $request->exists('addon_ids')) {
+            $addonIds = $this->normalizeAddonIds($request);
+            $menuItem->addons()->sync($addonIds);
+        }
+        $menuItem->load(['addons' => fn ($q) => $q->orderBy('sort_order')->orderBy('name')]);
+
         $after = $menuItem->only([
             'name', 'description', 'menu_category_id', 'price', 'discount_percent', 'prep_minutes', 'is_available', 'is_specialty', 'is_starred', 'sort_order', 'image_path',
         ]);
@@ -205,6 +269,7 @@ class MenuController extends Controller
         $this->activity->record('menu.item_updated', $menuItem, [
             'before' => $before,
             'after' => $after,
+            'addon_ids' => $addonIds,
         ]);
 
         return response()->json(['item' => $this->itemPayload($menuItem)]);
@@ -232,6 +297,7 @@ class MenuController extends Controller
     protected function itemPayload(MenuItem $item): array
     {
         $discount = $item->discount_percent !== null ? (float) $item->discount_percent : null;
+        $item->loadMissing(['addons' => fn ($q) => $q->orderBy('sort_order')->orderBy('name')]);
 
         return [
             'id' => $item->id,
@@ -248,6 +314,14 @@ class MenuController extends Controller
             'is_starred' => (bool) $item->is_starred,
             'sort_order' => $item->sort_order,
             'image' => $item->imageUrl(),
+            'addon_ids' => $item->addons->pluck('id')->values()->all(),
+            'addons' => $item->addons->map(fn (MenuAddon $addon) => [
+                'id' => $addon->id,
+                'name' => $addon->name,
+                'price' => (float) $addon->price,
+                'currency' => $addon->currency,
+                'is_available' => (bool) $addon->is_available,
+            ])->values()->all(),
         ];
     }
 
@@ -260,6 +334,31 @@ class MenuController extends Controller
         $discount = round((float) $value, 2);
 
         return $discount > 0 ? min(100, max(0, $discount)) : null;
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected function normalizeAddonIds(Request $request): array
+    {
+        $raw = $request->input('addon_ids', []);
+        if (! is_array($raw)) {
+            $raw = $raw ? [$raw] : [];
+        }
+
+        $ids = array_values(array_unique(array_filter(
+            $raw,
+            fn ($id) => is_string($id) && $id !== '' && preg_match('/^[0-9a-fA-F-]{36}$/', $id)
+        )));
+
+        if ($ids === []) {
+            return [];
+        }
+
+        return MenuAddon::query()
+            ->whereIn('id', $ids)
+            ->pluck('id')
+            ->all();
     }
 
     protected function toBool(mixed $value): bool

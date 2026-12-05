@@ -14,6 +14,7 @@ class DatabaseSeeder extends Seeder
         $this->call([
             FeatureSeeder::class,
             PlatformSuperAdminSeeder::class,
+            BlinkDemoSeeder::class,
         ]);
     }
 }

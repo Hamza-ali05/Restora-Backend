@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Tenant;
 
 use App\Enums\OrderStatus;
+use App\Enums\PaymentMethod;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Models\DiningTable;
@@ -13,6 +14,7 @@ use App\Services\TenantUrlBuilder;
 use App\Support\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class DashboardController extends Controller
 {
@@ -41,6 +43,35 @@ class DashboardController extends Controller
             ->whereDate('delivered_at', $today)
             ->sum('total');
 
+        $revenueByMethod = Order::query()
+            ->where('status', OrderStatus::Delivered)
+            ->whereDate('delivered_at', $today)
+            ->select('payment_method', DB::raw('COUNT(*) as orders_count'), DB::raw('SUM(total) as amount'))
+            ->groupBy('payment_method')
+            ->get()
+            ->map(function ($row) {
+                $raw = $row->payment_method;
+                $value = $raw instanceof PaymentMethod ? $raw->value : (string) $raw;
+                $method = PaymentMethod::tryFrom($value) ?? PaymentMethod::Cash;
+
+                return [
+                    'method' => $method->value,
+                    'label' => $method->label(),
+                    'icon' => $method->iconKey(),
+                    'orders_count' => (int) $row->orders_count,
+                    'amount' => (float) $row->amount,
+                ];
+            })
+            ->sortBy(fn (array $row) => match ($row['method']) {
+                'cash', 'pay_at_table' => 0,
+                'card' => 1,
+                'easypaisa' => 2,
+                'jazzcash' => 3,
+                default => 9,
+            })
+            ->values()
+            ->all();
+
         return response()->json([
             'restaurant' => [
                 'id' => $tenant->id,
@@ -65,6 +96,7 @@ class DashboardController extends Controller
                 'ready' => $ready,
                 'delivered_today' => $deliveredToday,
                 'revenue_today' => $revenueToday,
+                'revenue_by_payment_method' => $revenueByMethod,
                 'tables_active' => DiningTable::query()->where('is_active', true)->count(),
                 'menu_items' => MenuItem::query()->where('is_available', true)->count(),
                 'staff' => User::query()

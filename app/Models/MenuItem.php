@@ -6,6 +6,7 @@ use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class MenuItem extends Model
@@ -71,6 +72,11 @@ class MenuItem extends Model
     public function ingredients(): HasMany
     {
         return $this->hasMany(MenuItemIngredient::class);
+    }
+
+    public function addons(): BelongsToMany
+    {
+        return $this->belongsToMany(MenuAddon::class, 'menu_item_addon');
     }
 
     public function imageUrl(): ?string

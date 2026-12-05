@@ -12,7 +12,7 @@ class OrderPayload
      */
     public static function make(Order $order, bool $public = false): array
     {
-        $order->loadMissing(['items', 'payment', 'events', 'diningTable.floor', 'tableSession', 'tenant']);
+        $order->loadMissing(['items.addons', 'payment', 'events', 'diningTable.floor', 'tableSession', 'tenant']);
 
         $stages = collect($order->events)->map(fn ($event) => [
             'id' => $event->id,
@@ -62,6 +62,11 @@ class OrderPayload
                 'unit_price' => (float) $item->unit_price,
                 'line_total' => (float) $item->line_total,
                 'notes' => $item->notes,
+                'addons' => $item->addons->map(fn ($addon) => [
+                    'id' => $addon->id,
+                    'name' => $addon->name,
+                    'unit_price' => (float) $addon->unit_price,
+                ])->values()->all(),
             ])->values()->all(),
             'payment' => $order->payment ? [
                 'id' => $order->payment->id,

@@ -28,7 +28,8 @@ class RouteGroupSmokeTest extends TestCase
 
         $this->withHeaders($headers)
             ->getJson('/api/public/menu')
-            ->assertOk();
+            ->assertOk()
+            ->assertJsonStructure(['starred', 'categories', 'tax_rate_percent']);
 
         $this->withHeaders($headers)
             ->getJson('/api/public/tables/'.$table->qr_token)

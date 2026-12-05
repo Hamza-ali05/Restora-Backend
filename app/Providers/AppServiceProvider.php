@@ -13,7 +13,9 @@ use App\Listeners\ReassignQueueOnSeatingChange;
 use App\Listeners\RevertInventoryOnOrderCancelled;
 use App\Listeners\RevertInventoryOnOrderItemRemoved;
 use App\Models\ActivityLog;
+use App\Models\MenuAddon;
 use App\Models\MenuCategory;
+use App\Models\MenuDeal;
 use App\Models\MenuItem;
 use App\Models\MenuItemIngredient;
 use App\Models\User;
@@ -64,6 +66,8 @@ class AppServiceProvider extends ServiceProvider
         MenuCategory::observe(PublicMenuCacheObserver::class);
         MenuItem::observe(PublicMenuCacheObserver::class);
         MenuItemIngredient::observe(PublicMenuCacheObserver::class);
+        MenuAddon::observe(PublicMenuCacheObserver::class);
+        MenuDeal::observe(PublicMenuCacheObserver::class);
 
         Event::listen(TableOccupancyChanged::class, ReassignQueueOnSeatingChange::class);
         Event::listen(SessionEstimateChanged::class, ReassignQueueOnSeatingChange::class);

@@ -35,6 +35,9 @@ use App\Http\Controllers\Api\Tenant\InventoryStockController;
 use App\Http\Controllers\Api\Tenant\InventorySummaryController;
 use App\Http\Controllers\Api\Tenant\InventoryUsageReportController;
 use App\Http\Controllers\Api\Tenant\KitchenUsageController;
+use App\Http\Controllers\Api\Tenant\MenuAddonController as TenantMenuAddonController;
+use App\Http\Controllers\Api\Tenant\MenuDealController as TenantMenuDealController;
+use App\Http\Controllers\Api\Tenant\PaymentMethodController as TenantPaymentMethodController;
 use App\Http\Controllers\Api\Tenant\MenuController as TenantMenuController;
 use App\Http\Controllers\Api\Tenant\MenuItemRecipeController;
 use App\Http\Controllers\Api\Tenant\NotificationController as TenantNotificationController;
@@ -157,9 +160,22 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/menu/items', [TenantMenuController::class, 'storeItem']);
             Route::match(['patch', 'post'], '/menu/items/{menuItem}', [TenantMenuController::class, 'updateItem']);
             Route::delete('/menu/items/{menuItem}', [TenantMenuController::class, 'destroyItem']);
+            Route::get('/menu/addons', [TenantMenuAddonController::class, 'index']);
+            Route::post('/menu/addons', [TenantMenuAddonController::class, 'store']);
+            Route::patch('/menu/addons/{menuAddon}', [TenantMenuAddonController::class, 'update']);
+            Route::delete('/menu/addons/{menuAddon}', [TenantMenuAddonController::class, 'destroy']);
+            Route::get('/menu/deals', [TenantMenuDealController::class, 'index']);
+            Route::post('/menu/deals', [TenantMenuDealController::class, 'store']);
+            Route::patch('/menu/deals/{menuDeal}', [TenantMenuDealController::class, 'update']);
+            Route::delete('/menu/deals/{menuDeal}', [TenantMenuDealController::class, 'destroy']);
 
             Route::get('/orders', [TenantOrderController::class, 'index']);
             Route::get('/orders/{order}', [TenantOrderController::class, 'show']);
+        });
+
+        Route::middleware('role:super_admin,admin')->group(function () {
+            Route::get('/payment-methods', [TenantPaymentMethodController::class, 'index']);
+            Route::patch('/payment-methods/{paymentMethod}', [TenantPaymentMethodController::class, 'update']);
         });
 
         Route::middleware('role:super_admin')->group(function () {
