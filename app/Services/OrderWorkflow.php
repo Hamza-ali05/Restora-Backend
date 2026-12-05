@@ -2,22 +2,41 @@
 
 namespace App\Services;
 
+use App\Contracts\ActivityRecorder;
+use App\Enums\NotificationSeverity;
+use App\Enums\NotificationType;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
+use App\Enums\RejectionReasonCode;
+use App\Enums\SessionStatus;
 use App\Enums\UserRole;
+use App\Events\OrderCancelled;
 use App\Models\MenuItem;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderPayment;
 use App\Models\OrderStatusEvent;
 use App\Models\TableSession;
+use App\Models\Tenant;
 use App\Models\User;
+use App\Services\Inventory\OrderInventoryService;
+use App\Support\KitchenSla;
+use App\Support\TaxRate;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class OrderWorkflow
 {
+    public function __construct(
+        protected TableSessionService $sessions,
+        protected ActivityRecorder $activity,
+        protected OrderInventoryService $orderInventory,
+        protected NotificationService $notifications,
+        protected SeatingEngine $seating,
+        protected BroadcastDispatcher $broadcasts,
+    ) {}
+
     /**
      * @param  list<array{menu_item_id: string, quantity: int, notes?: string|null}>  $lines
      */
@@ -29,11 +48,17 @@ class OrderWorkflow
         ?string $guestName = null,
         ?string $guestPhone = null,
     ): Order {
-        if ($session->status !== 'open') {
+        $status = $session->status instanceof SessionStatus
+            ? $session->status
+            : SessionStatus::from((string) $session->status);
+
+        if (! $status->allowsOrdering()) {
             throw ValidationException::withMessages([
                 'guest_token' => ['This table session is closed.'],
             ]);
         }
+
+        $this->sessions->assertPartySizeConfirmed($session);
 
         if ($lines === []) {
             throw ValidationException::withMessages([
@@ -49,42 +74,8 @@ class OrderWorkflow
                 ])->save();
             }
 
-            $menuIds = array_column($lines, 'menu_item_id');
-            $menuItems = MenuItem::query()
-                ->whereIn('id', $menuIds)
-                ->where('is_available', true)
-                ->get()
-                ->keyBy('id');
-
-            $subtotal = 0.0;
-            $maxPrep = 12;
-            $normalized = [];
-
-            foreach ($lines as $line) {
-                $item = $menuItems->get($line['menu_item_id']);
-                if (! $item) {
-                    throw ValidationException::withMessages([
-                        'items' => ['One or more menu items are unavailable.'],
-                    ]);
-                }
-
-                $qty = max(1, (int) $line['quantity']);
-                $lineTotal = round((float) $item->price * $qty, 2);
-                $subtotal += $lineTotal;
-                $maxPrep = max($maxPrep, (int) $item->prep_minutes);
-
-                $normalized[] = [
-                    'menu_item_id' => $item->id,
-                    'name' => $item->name,
-                    'quantity' => $qty,
-                    'unit_price' => $item->price,
-                    'line_total' => $lineTotal,
-                    'notes' => $line['notes'] ?? null,
-                ];
-            }
-
-            $tax = round($subtotal * 0.05, 2);
-            $total = round($subtotal + $tax, 2);
+            $session->loadMissing('tenant');
+            $priced = $this->priceLines($lines, $session->tenant);
             $orderNumber = $this->nextOrderNumber($session->tenant_id);
 
             $order = Order::query()->create([
@@ -94,15 +85,15 @@ class OrderWorkflow
                 'order_number' => $orderNumber,
                 'status' => OrderStatus::Pending,
                 'payment_method' => $paymentMethod,
-                'subtotal' => $subtotal,
-                'tax' => $tax,
-                'total' => $total,
+                'subtotal' => $priced['subtotal'],
+                'tax' => $priced['tax'],
+                'total' => $priced['total'],
                 'currency' => 'PKR',
                 'notes' => $notes,
-                'estimated_minutes' => $maxPrep + 8,
+                'estimated_minutes' => $priced['max_prep'] + 8,
             ]);
 
-            foreach ($normalized as $row) {
+            foreach ($priced['lines'] as $row) {
                 OrderItem::query()->create([
                     'tenant_id' => $session->tenant_id,
                     'order_id' => $order->id,
@@ -114,7 +105,7 @@ class OrderWorkflow
                 'tenant_id' => $session->tenant_id,
                 'order_id' => $order->id,
                 'method' => $paymentMethod,
-                'amount' => $total,
+                'amount' => $priced['total'],
                 'currency' => 'PKR',
                 'status' => $paymentMethod === PaymentMethod::PayAtTable
                     ? PaymentStatus::Pending
@@ -127,48 +118,225 @@ class OrderWorkflow
                 'estimated_minutes' => $order->estimated_minutes,
             ]);
 
-            return $order->load(['items', 'payment', 'events', 'diningTable']);
+            $this->sessions->syncFromOrder($order->fresh(), 'placed');
+
+            $this->notifications->notifyRole(
+                $session->tenant_id,
+                [UserRole::Manager, UserRole::Admin, UserRole::SuperAdmin],
+                NotificationType::NewOrderPending,
+                'New order pending',
+                'Order '.$order->order_number.' awaits confirmation.',
+                NotificationSeverity::Info,
+                ['order_number' => $order->order_number],
+                'new_order_pending:'.$order->id,
+                $order->id,
+                $order->dining_table_id,
+            );
+
+            $this->broadcasts->orderPlaced($order);
+
+            $this->activity->record('order.placed', $order, [
+                'actor_role' => 'guest',
+                'actor_name' => $session->guest_name ?: 'Guest',
+                'table_session_id' => $session->id,
+                'item_count' => count($priced['lines']),
+                'total' => $order->total,
+            ]);
+
+            return $order->load(['items', 'payment', 'events', 'diningTable', 'tableSession']);
         });
     }
 
-    public function transition(Order $order, OrderStatus $to, User $actor): Order
+    /**
+     * @param  array{rejection_reason_code?: string|null, rejection_note?: string|null}  $context
+     */
+    public function transition(Order $order, OrderStatus $to, User $actor, array $context = []): Order
     {
-        return DB::transaction(function () use ($order, $to, $actor) {
-            $from = $order->status;
+        return DB::transaction(function () use ($order, $to, $actor, $context) {
+            $from = $order->status instanceof OrderStatus
+                ? $order->status
+                : OrderStatus::from((string) $order->status);
             $this->assertTransition($from, $to, $actor->role);
 
+            if ($to === OrderStatus::Cancelled) {
+                $code = $context['rejection_reason_code'] ?? null;
+                if (! is_string($code) || $code === '') {
+                    throw ValidationException::withMessages([
+                        'rejection_reason_code' => ['A rejection reason is required to unapprove an order.'],
+                    ]);
+                }
+                $reason = RejectionReasonCode::from($code);
+                $order->fill([
+                    'rejection_reason_code' => $reason,
+                    'rejection_note' => $context['rejection_note'] ?? null,
+                ]);
+            }
+
+            $fromValue = $from->value;
             $order->status = $to;
 
-            match ($to) {
-                OrderStatus::Accepted => $order->fill([
-                    'accepted_at' => now(),
-                    'accepted_by' => $actor->id,
+            if ($to === OrderStatus::Accepted) {
+                $order->loadMissing('tenant');
+                $confirmedAt = now();
+                $order->fill([
+                    'confirmed_at' => $confirmedAt,
+                    'confirmed_by' => $actor->id,
+                    'sla_due_at' => $confirmedAt->copy()->addMinutes(KitchenSla::minutes($order->tenant)),
                     'estimated_minutes' => max(10, (int) $order->estimated_minutes - 2),
-                ]),
-                OrderStatus::Preparing => $order->fill([
+                ]);
+            } elseif ($to === OrderStatus::Preparing) {
+                $order->fill([
                     'preparing_at' => now(),
+                    'kitchen_started_at' => $order->kitchen_started_at ?? now(),
+                    'sla_breached_at' => null,
                     'prepared_by' => $actor->id,
-                ]),
-                OrderStatus::Ready => $order->fill([
+                ]);
+            } elseif ($to === OrderStatus::Ready) {
+                $order->fill([
                     'ready_at' => now(),
                     'prepared_by' => $actor->id,
                     'estimated_minutes' => 5,
-                ]),
-                OrderStatus::Delivered => $order->fill([
+                ]);
+            } elseif ($to === OrderStatus::Delivered) {
+                $order->fill([
                     'delivered_at' => now(),
                     'delivered_by' => $actor->id,
                     'estimated_minutes' => 0,
-                ]),
-                OrderStatus::Cancelled => $order->fill([
+                ]);
+            } elseif ($to === OrderStatus::Cancelled) {
+                $order->fill([
                     'cancelled_at' => now(),
                     'estimated_minutes' => 0,
-                ]),
-                default => null,
-            };
+                ]);
+            }
 
             $order->save();
 
-            $this->recordEvent($order, $from, $to, $actor);
+            $meta = [];
+            if ($to === OrderStatus::Cancelled) {
+                $meta = [
+                    'rejection_reason_code' => $order->rejection_reason_code?->value,
+                    'rejection_note' => $order->rejection_note,
+                ];
+            }
+
+            $this->recordEvent($order, $from, $to, $actor, $meta);
+
+            $event = match ($to) {
+                OrderStatus::Accepted => 'accepted',
+                OrderStatus::Preparing => 'preparing',
+                OrderStatus::Ready => 'ready',
+                OrderStatus::Delivered => 'delivered',
+                default => null,
+            };
+
+            if ($event !== null) {
+                $this->sessions->syncFromOrder($order->fresh(['tableSession']), $event);
+            }
+
+            if ($to === OrderStatus::Preparing) {
+                $this->orderInventory->deductOrder(
+                    $order->fresh(['items', 'tenant']) ?? $order,
+                    $actor,
+                );
+                $this->activity->record('order.kitchen_started', $order, [
+                    'kitchen_started_at' => $order->kitchen_started_at?->toIso8601String(),
+                ]);
+            }
+
+            if ($to === OrderStatus::Ready) {
+                $this->notifyOrderReady($order);
+                $this->activity->record('order.ready', $order, [
+                    'ready_at' => $order->ready_at?->toIso8601String(),
+                ]);
+            }
+
+            if ($to === OrderStatus::Delivered) {
+                $this->activity->record('order.delivered', $order, [
+                    'delivered_at' => $order->delivered_at?->toIso8601String(),
+                    'delivered_by' => $actor->id,
+                ]);
+                $this->seating->reassign();
+            }
+
+            if ($to === OrderStatus::Accepted) {
+                $this->activity->record('order.confirmed', $order, [
+                    'confirmed_at' => $order->confirmed_at?->toIso8601String(),
+                    'sla_due_at' => $order->sla_due_at?->toIso8601String(),
+                ]);
+            } elseif ($to === OrderStatus::Cancelled) {
+                $this->activity->record('order.unapproved', $order, [
+                    'rejection_reason_code' => $order->rejection_reason_code?->value,
+                    'rejection_note' => $order->rejection_note,
+                ]);
+
+                $wasPreparing = in_array($from, [OrderStatus::Preparing, OrderStatus::Ready], true);
+                OrderCancelled::dispatch(
+                    $order->fresh(['items']) ?? $order,
+                    $wasPreparing,
+                    $actor,
+                );
+            }
+
+            $this->broadcasts->orderStatusChanged($order, $fromValue);
+
+            return $order->fresh(['items', 'payment', 'events', 'diningTable', 'tableSession']);
+        });
+    }
+
+    protected function notifyOrderReady(Order $order): void
+    {
+        $this->notifications->notifyRole(
+            $order->tenant_id,
+            [UserRole::Manager, UserRole::Admin, UserRole::SuperAdmin],
+            NotificationType::OrderReady,
+            'Order ready',
+            'Order '.$order->order_number.' is ready for delivery.',
+            NotificationSeverity::Info,
+            ['order_number' => $order->order_number],
+            'order_ready:'.$order->id,
+            $order->id,
+            $order->dining_table_id,
+        );
+    }
+
+    /**
+     * Cancel when the last item was removed via modification.
+     */
+    public function cancelEmptyOrder(Order $order, User $actor): Order
+    {
+        return DB::transaction(function () use ($order, $actor) {
+            if (in_array($order->status, [OrderStatus::Delivered, OrderStatus::Cancelled], true)) {
+                return $order->fresh(['items', 'payment', 'events', 'diningTable', 'tableSession']);
+            }
+
+            $from = $order->status instanceof OrderStatus
+                ? $order->status
+                : OrderStatus::from((string) $order->status);
+            $order->fill([
+                'status' => OrderStatus::Cancelled,
+                'cancelled_at' => now(),
+                'estimated_minutes' => 0,
+                'rejection_reason_code' => RejectionReasonCode::InvalidOrder,
+                'rejection_note' => 'All items removed',
+            ])->save();
+
+            $this->recordEvent($order, $from, OrderStatus::Cancelled, $actor, [
+                'rejection_reason_code' => RejectionReasonCode::InvalidOrder->value,
+                'rejection_note' => 'All items removed',
+                'cause' => 'empty_order',
+            ]);
+
+            $this->activity->record('order.unapproved', $order, [
+                'cause' => 'empty_order',
+            ]);
+
+            $wasPreparing = in_array($from, [OrderStatus::Preparing, OrderStatus::Ready], true);
+            OrderCancelled::dispatch(
+                $order->fresh(['items']) ?? $order,
+                $wasPreparing,
+                $actor,
+            );
 
             return $order->fresh(['items', 'payment', 'events', 'diningTable', 'tableSession']);
         });
@@ -186,17 +354,93 @@ class OrderWorkflow
         });
     }
 
+    /**
+     * @param  list<array{menu_item_id: string, quantity: int, notes?: string|null}>  $lines
+     * @return array{
+     *   lines: list<array{menu_item_id: string, name: string, quantity: int, unit_price: float|string, line_total: float, notes: ?string}>,
+     *   subtotal: float,
+     *   tax: float,
+     *   total: float,
+     *   max_prep: int
+     * }
+     */
+    public function priceLines(array $lines, ?Tenant $tenant = null): array
+    {
+        $menuIds = array_column($lines, 'menu_item_id');
+        $menuItems = MenuItem::query()
+            ->whereIn('id', $menuIds)
+            ->where('is_available', true)
+            ->get()
+            ->keyBy('id');
+
+        $subtotal = 0.0;
+        $maxPrep = 12;
+        $normalized = [];
+
+        foreach ($lines as $line) {
+            $item = $menuItems->get($line['menu_item_id']);
+            if (! $item) {
+                throw ValidationException::withMessages([
+                    'items' => ['One or more menu items are unavailable.'],
+                ]);
+            }
+
+            $qty = max(1, (int) $line['quantity']);
+            $unitPrice = $item->effectivePrice();
+            $lineTotal = round($unitPrice * $qty, 2);
+            $subtotal += $lineTotal;
+            $maxPrep = max($maxPrep, (int) $item->prep_minutes);
+
+            $normalized[] = [
+                'menu_item_id' => $item->id,
+                'name' => $item->name,
+                'quantity' => $qty,
+                'unit_price' => $unitPrice,
+                'line_total' => $lineTotal,
+                'notes' => $line['notes'] ?? null,
+            ];
+        }
+
+        $tax = round($subtotal * TaxRate::fraction($tenant), 2);
+        $total = round($subtotal + $tax, 2);
+
+        return [
+            'lines' => $normalized,
+            'subtotal' => round($subtotal, 2),
+            'tax' => $tax,
+            'total' => $total,
+            'max_prep' => $maxPrep,
+        ];
+    }
+
+    /**
+     * Recalculate order money fields from current line items.
+     *
+     * @return array{subtotal: float, tax: float, total: float}
+     */
+    public function recalculateTotals(Order $order): array
+    {
+        $order->loadMissing(['items', 'tenant']);
+        $subtotal = round((float) $order->items->sum(fn (OrderItem $item) => (float) $item->line_total), 2);
+        $tax = round($subtotal * TaxRate::fraction($order->tenant), 2);
+        $total = round($subtotal + $tax, 2);
+
+        $order->fill([
+            'subtotal' => $subtotal,
+            'tax' => $tax,
+            'total' => $total,
+        ])->save();
+
+        return compact('subtotal', 'tax', 'total');
+    }
+
     protected function assertTransition(OrderStatus $from, OrderStatus $to, UserRole $role): void
     {
         $allowed = match ($role) {
             UserRole::Manager, UserRole::SuperAdmin, UserRole::Admin => [
                 OrderStatus::Pending->value => [OrderStatus::Accepted, OrderStatus::Cancelled],
-            ],
-            UserRole::Kitchen => [
                 OrderStatus::Accepted->value => [OrderStatus::Preparing],
                 OrderStatus::Preparing->value => [OrderStatus::Ready],
-            ],
-            UserRole::Waiter => [
                 OrderStatus::Ready->value => [OrderStatus::Delivered],
             ],
             default => [],
@@ -214,19 +458,22 @@ class OrderWorkflow
     /**
      * @param  array<string, mixed>  $meta
      */
-    protected function recordEvent(
+    public function recordEvent(
         Order $order,
         ?OrderStatus $from,
         OrderStatus $to,
         ?User $actor,
         array $meta = [],
+        string $type = 'status_change',
+        ?string $label = null,
     ): void {
         OrderStatusEvent::query()->create([
             'tenant_id' => $order->tenant_id,
             'order_id' => $order->id,
+            'type' => $type,
             'from_status' => $from?->value,
             'to_status' => $to->value,
-            'label' => $to->label(),
+            'label' => $label ?? $to->label($order),
             'actor_id' => $actor?->id,
             'actor_role' => $actor?->role->value,
             'meta' => $meta ?: null,
@@ -236,7 +483,9 @@ class OrderWorkflow
 
     protected function nextOrderNumber(string $tenantId): string
     {
-        $count = Order::query()->where('tenant_id', $tenantId)->lockForUpdate()->count();
+        // PostgreSQL forbids FOR UPDATE with aggregates; serialize on the tenant row instead.
+        Tenant::query()->whereKey($tenantId)->lockForUpdate()->firstOrFail();
+        $count = Order::query()->where('tenant_id', $tenantId)->count();
 
         return 'ORD-'.str_pad((string) ($count + 1), 4, '0', STR_PAD_LEFT);
     }

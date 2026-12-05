@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Tenant;
 
+use App\Contracts\ActivityRecorder;
 use App\Http\Controllers\Controller;
 use App\Models\MenuCategory;
 use App\Models\MenuItem;
@@ -9,14 +10,20 @@ use App\Support\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class MenuController extends Controller
 {
+    public function __construct(
+        protected ActivityRecorder $activity,
+    ) {}
+
     public function index(): JsonResponse
     {
         $categories = MenuCategory::query()
-            ->with(['items' => fn ($q) => $q->orderBy('sort_order')])
+            ->with(['items' => fn ($q) => $q->orderByDesc('is_starred')->orderBy('sort_order')])
             ->orderBy('sort_order')
             ->get()
             ->map(fn (MenuCategory $category) => [
@@ -45,6 +52,12 @@ class MenuController extends Controller
             'is_active' => $data['is_active'] ?? true,
         ]);
 
+        $this->activity->record('menu.category_created', $category, [
+            'name' => $category->name,
+            'sort_order' => $category->sort_order,
+            'is_active' => $category->is_active,
+        ]);
+
         return response()->json(['category' => $category], 201);
     }
 
@@ -56,17 +69,32 @@ class MenuController extends Controller
             'is_active' => ['sometimes', 'boolean'],
         ]);
 
+        $before = $menuCategory->only(['name', 'sort_order', 'is_active']);
         $menuCategory->fill($data)->save();
+
+        $this->activity->record('menu.category_updated', $menuCategory, [
+            'before' => $before,
+            'after' => $menuCategory->only(['name', 'sort_order', 'is_active']),
+        ]);
 
         return response()->json(['category' => $menuCategory]);
     }
 
     public function destroyCategory(MenuCategory $menuCategory): JsonResponse
     {
+        $snapshot = $menuCategory->only(['id', 'name', 'sort_order', 'is_active']);
+
         DB::transaction(function () use ($menuCategory) {
             $menuCategory->items()->delete();
             $menuCategory->delete();
         });
+
+        $this->activity->record('menu.category_deleted', null, [
+            'subject_type' => MenuCategory::class,
+            'subject_id' => $snapshot['id'],
+            'subject_label' => $snapshot['name'] ?? null,
+            'properties' => ['deleted' => $snapshot],
+        ]);
 
         return response()->json(['ok' => true]);
     }
@@ -78,10 +106,24 @@ class MenuController extends Controller
             'name' => ['required', 'string', 'max:160'],
             'description' => ['nullable', 'string', 'max:1000'],
             'price' => ['required', 'numeric', 'min:0'],
+            'discount_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'prep_minutes' => ['nullable', 'integer', 'min:1', 'max:180'],
             'is_available' => ['sometimes', 'boolean'],
+            'is_specialty' => ['sometimes', 'boolean'],
+            'is_starred' => ['sometimes', 'boolean'],
             'sort_order' => ['nullable', 'integer', 'min:0'],
+            'image' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:2048'],
         ]);
+
+        $isStarred = $this->toBool($data['is_starred'] ?? false);
+        if ($isStarred) {
+            $this->assertCanStar();
+        }
+
+        $imagePath = null;
+        if ($request->hasFile('image')) {
+            $imagePath = $request->file('image')->store('menu/'.TenantContext::id(), 'public');
+        }
 
         $item = MenuItem::query()->create([
             'tenant_id' => TenantContext::id(),
@@ -89,9 +131,22 @@ class MenuController extends Controller
             'name' => $data['name'],
             'description' => $data['description'] ?? null,
             'price' => $data['price'],
+            'discount_percent' => $this->normalizeDiscountPercent($data['discount_percent'] ?? null),
             'prep_minutes' => $data['prep_minutes'] ?? 15,
             'is_available' => $data['is_available'] ?? true,
+            'is_specialty' => $this->toBool($data['is_specialty'] ?? false),
+            'is_starred' => $isStarred,
             'sort_order' => $data['sort_order'] ?? 0,
+            'image_path' => $imagePath,
+        ]);
+
+        $this->activity->record('menu.item_created', $item, [
+            'name' => $item->name,
+            'menu_category_id' => $item->menu_category_id,
+            'price' => (float) $item->price,
+            'discount_percent' => $item->discount_percent !== null ? (float) $item->discount_percent : null,
+            'is_specialty' => (bool) $item->is_specialty,
+            'is_starred' => (bool) $item->is_starred,
         ]);
 
         return response()->json(['item' => $this->itemPayload($item)], 201);
@@ -104,19 +159,69 @@ class MenuController extends Controller
             'name' => ['sometimes', 'required', 'string', 'max:160'],
             'description' => ['nullable', 'string', 'max:1000'],
             'price' => ['sometimes', 'required', 'numeric', 'min:0'],
+            'discount_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'prep_minutes' => ['nullable', 'integer', 'min:1', 'max:180'],
             'is_available' => ['sometimes', 'boolean'],
+            'is_specialty' => ['sometimes', 'boolean'],
+            'is_starred' => ['sometimes', 'boolean'],
             'sort_order' => ['nullable', 'integer', 'min:0'],
+            'image' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:2048'],
         ]);
 
-        $menuItem->fill($data)->save();
+        $before = $menuItem->only([
+            'name', 'description', 'menu_category_id', 'price', 'discount_percent', 'prep_minutes', 'is_available', 'is_specialty', 'is_starred', 'sort_order', 'image_path',
+        ]);
+        $before['price'] = (float) $before['price'];
+        $before['discount_percent'] = $before['discount_percent'] !== null ? (float) $before['discount_percent'] : null;
+        unset($data['image']);
+        if (array_key_exists('discount_percent', $data)) {
+            $data['discount_percent'] = $this->normalizeDiscountPercent($data['discount_percent']);
+        }
+        if (array_key_exists('is_specialty', $data)) {
+            $data['is_specialty'] = $this->toBool($data['is_specialty']);
+        }
+        if (array_key_exists('is_starred', $data)) {
+            $data['is_starred'] = $this->toBool($data['is_starred']);
+            if ($data['is_starred'] && ! $menuItem->is_starred) {
+                $this->assertCanStar($menuItem->id);
+            }
+        }
+        $menuItem->fill($data);
+
+        if ($request->hasFile('image')) {
+            if ($menuItem->image_path) {
+                Storage::disk('public')->delete($menuItem->image_path);
+            }
+            $menuItem->image_path = $request->file('image')->store('menu/'.TenantContext::id(), 'public');
+        }
+
+        $menuItem->save();
+        $after = $menuItem->only([
+            'name', 'description', 'menu_category_id', 'price', 'discount_percent', 'prep_minutes', 'is_available', 'is_specialty', 'is_starred', 'sort_order', 'image_path',
+        ]);
+        $after['price'] = (float) $after['price'];
+        $after['discount_percent'] = $after['discount_percent'] !== null ? (float) $after['discount_percent'] : null;
+
+        $this->activity->record('menu.item_updated', $menuItem, [
+            'before' => $before,
+            'after' => $after,
+        ]);
 
         return response()->json(['item' => $this->itemPayload($menuItem)]);
     }
 
     public function destroyItem(MenuItem $menuItem): JsonResponse
     {
+        $snapshot = $menuItem->only(['id', 'name', 'menu_category_id', 'price']);
+        $snapshot['price'] = (float) $snapshot['price'];
         $menuItem->delete();
+
+        $this->activity->record('menu.item_deleted', null, [
+            'subject_type' => MenuItem::class,
+            'subject_id' => $snapshot['id'],
+            'subject_label' => $snapshot['name'] ?? null,
+            'properties' => ['deleted' => $snapshot],
+        ]);
 
         return response()->json(['ok' => true]);
     }
@@ -126,17 +231,57 @@ class MenuController extends Controller
      */
     protected function itemPayload(MenuItem $item): array
     {
+        $discount = $item->discount_percent !== null ? (float) $item->discount_percent : null;
+
         return [
             'id' => $item->id,
             'menu_category_id' => $item->menu_category_id,
             'name' => $item->name,
             'description' => $item->description,
             'price' => (float) $item->price,
+            'discount_percent' => $discount,
+            'effective_price' => $item->effectivePrice(),
             'currency' => $item->currency,
             'prep_minutes' => $item->prep_minutes,
             'is_available' => $item->is_available,
+            'is_specialty' => (bool) $item->is_specialty,
+            'is_starred' => (bool) $item->is_starred,
             'sort_order' => $item->sort_order,
             'image' => $item->imageUrl(),
         ];
+    }
+
+    protected function normalizeDiscountPercent(mixed $value): ?float
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        $discount = round((float) $value, 2);
+
+        return $discount > 0 ? min(100, max(0, $discount)) : null;
+    }
+
+    protected function toBool(mixed $value): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        return filter_var($value, FILTER_VALIDATE_BOOLEAN);
+    }
+
+    protected function assertCanStar(?string $exceptItemId = null): void
+    {
+        $query = MenuItem::query()->where('is_starred', true);
+        if ($exceptItemId) {
+            $query->where('id', '!=', $exceptItemId);
+        }
+
+        if ($query->count() >= MenuItem::MAX_STARRED) {
+            throw ValidationException::withMessages([
+                'is_starred' => ['You can star at most '.MenuItem::MAX_STARRED.' menu items.'],
+            ]);
+        }
     }
 }

@@ -4,13 +4,20 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\SessionRevoker;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\ValidationException;
 
 class ProfileController extends Controller
 {
+    public function __construct(
+        protected SessionRevoker $sessions,
+    ) {}
+
     public function update(Request $request): JsonResponse
     {
         /** @var User $user */
@@ -20,6 +27,7 @@ class ProfileController extends Controller
             'first_name' => ['sometimes', 'string', 'max:100'],
             'last_name' => ['sometimes', 'string', 'max:100'],
             'mobile_number' => ['sometimes', 'nullable', 'string', 'max:30'],
+            'current_password' => ['required_with:password', 'nullable', 'string'],
             'password' => ['sometimes', 'nullable', 'confirmed', Password::defaults()],
             'profile_picture' => ['sometimes', 'file', 'mimes:png', 'max:2048'],
         ]);
@@ -27,9 +35,21 @@ class ProfileController extends Controller
         // Email is identity-locked for all roles; ignore any client attempt to change it.
         unset($data['email']);
 
-        if (empty($data['password'])) {
-            unset($data['password']);
+        if (! empty($data['password'])) {
+            if (! Hash::check((string) ($data['current_password'] ?? ''), $user->password)) {
+                throw ValidationException::withMessages([
+                    'current_password' => ['The current password is incorrect.'],
+                ]);
+            }
+
+            $user->password = $data['password'];
+            $user->must_change_password = false;
+            $user->save();
+
+            $this->sessions->revokeOthers($user, $request->session()->getId());
         }
+
+        unset($data['password'], $data['current_password'], $data['password_confirmation']);
 
         if ($request->hasFile('profile_picture')) {
             if ($user->profile_picture) {
@@ -40,7 +60,11 @@ class ProfileController extends Controller
                 ->store('profile-pictures', 'public');
         }
 
-        $user->update($data);
+        if ($data !== []) {
+            $user->update($data);
+        }
+
+        $user->refresh();
 
         return response()->json([
             'user' => [
@@ -55,6 +79,7 @@ class ProfileController extends Controller
                     ? url('storage/'.$user->profile_picture)
                     : null,
                 'role' => $user->role->value,
+                'must_change_password' => (bool) $user->must_change_password,
             ],
         ]);
     }

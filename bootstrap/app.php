@@ -1,8 +1,12 @@
 <?php
 
 use App\Http\Middleware\EnsureRole;
+use App\Http\Middleware\EnsureTenantFeature;
 use App\Http\Middleware\EnsureTenant;
+use App\Http\Middleware\EnsureTenantIsActiveForPublic;
+use App\Http\Middleware\EnsureUserBelongsToTenant;
 use App\Http\Middleware\ResolveTenant;
+use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -15,21 +19,27 @@ return Application::configure(basePath: dirname(__DIR__))
         web: __DIR__.'/../routes/web.php',
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
+        channels: __DIR__.'/../routes/channels.php',
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
             'role' => EnsureRole::class,
             'tenant' => EnsureTenant::class,
+            'tenant.user' => EnsureUserBelongsToTenant::class,
+            'tenant.public' => EnsureTenantIsActiveForPublic::class,
+            'feature' => EnsureTenantFeature::class,
         ]);
 
         $middleware->api(prepend: [
             EnsureFrontendRequestsAreStateful::class,
             ResolveTenant::class,
+            SecurityHeaders::class,
         ]);
 
         $middleware->web(prepend: [
             ResolveTenant::class,
+            SecurityHeaders::class,
         ]);
 
         $frontendUrl = rtrim((string) env('FRONTEND_URL', 'http://localhost:5173'), '/');
@@ -39,7 +49,8 @@ return Application::configure(basePath: dirname(__DIR__))
                 return null;
             }
 
-            return $frontendUrl.'/sign-in';
+            // Platform console login is intentionally non-advertised
+            return $frontendUrl.'/superadmin-login';
         });
 
         $middleware->validateCsrfTokens(except: [
@@ -54,6 +65,6 @@ return Application::configure(basePath: dirname(__DIR__))
 
             $frontendUrl = rtrim((string) env('FRONTEND_URL', 'http://localhost:5173'), '/');
 
-            return redirect()->away($frontendUrl.'/sign-in');
+            return redirect()->away($frontendUrl.'/superadmin-login');
         });
     })->create();

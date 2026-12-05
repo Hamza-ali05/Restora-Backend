@@ -2,6 +2,7 @@
 
 namespace Database\Factories;
 
+use App\Models\Feature;
 use App\Models\Tenant;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Str;
@@ -12,6 +13,17 @@ use Illuminate\Support\Str;
 class TenantFactory extends Factory
 {
     protected $model = Tenant::class;
+
+    public function configure(): static
+    {
+        return $this->afterCreating(function (Tenant $tenant): void {
+            $mvp = Feature::query()->where('slug', 'mvp')->first();
+
+            if ($mvp) {
+                $tenant->features()->syncWithoutDetaching([$mvp->id]);
+            }
+        });
+    }
 
     /**
      * @return array<string, mixed>
@@ -33,6 +45,7 @@ class TenantFactory extends Factory
             'owner_cnic' => fake()->optional()->numerify('#####-#######-#'),
             'logo' => null,
             'is_active' => true,
+            'restaurant_qr_token' => (string) Str::uuid(),
         ];
     }
 }

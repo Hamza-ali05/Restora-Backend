@@ -2,12 +2,13 @@
 
 namespace App\Http\Controllers\Api\Platform;
 
+use App\Contracts\ActivityRecorder;
 use App\Enums\PaymentStatus;
 use App\Enums\SubscriptionStatus;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
+use App\Models\Feature;
 use App\Models\SubscriptionPayment;
-use App\Models\SubscriptionPlan;
 use App\Models\Tenant;
 use App\Models\TenantSubscription;
 use App\Models\User;
@@ -17,11 +18,16 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 
 class TenantController extends Controller
 {
+    public function __construct(
+        protected ActivityRecorder $activity,
+    ) {}
+
     /**
      * Require the signed-in platform admin password for sensitive restaurant actions.
      */
@@ -65,27 +71,23 @@ class TenantController extends Controller
             'email' => ['required', 'email', 'max:255', 'unique:users,email', 'unique:tenants,email'],
             'password' => ['required', 'confirmed', Password::defaults()],
             'logo' => ['nullable', 'file', 'mimes:png', 'max:2048'],
-            'subscription_plan_id' => ['required', 'uuid', 'exists:subscription_plans,id'],
+            'feature_ids' => ['required', 'array', 'min:1'],
+            'feature_ids.*' => [
+                'uuid',
+                Rule::exists('features', 'id')->where(fn ($query) => $query->where('is_active', true)),
+            ],
             'billing_period' => ['required', 'in:monthly,yearly'],
             'discount_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
         ]);
 
-        $plan = SubscriptionPlan::query()
-            ->whereKey($data['subscription_plan_id'])
-            ->where('is_active', true)
-            ->first();
-
-        if (! $plan) {
-            throw ValidationException::withMessages([
-                'subscription_plan_id' => ['Selected plan is unavailable.'],
-            ]);
-        }
+        $features = $this->resolveActiveFeatures($data['feature_ids']);
 
         $billingPeriod = $data['billing_period'];
         $discountPercent = $this->normalizeDiscountPercent($data['discount_percent'] ?? null);
-        $listPrice = $plan->priceForPeriod($billingPeriod);
+        $listPrice = $this->listPriceForFeatures($features, $billingPeriod);
         $chargeAmount = round($listPrice * (1 - ($discountPercent / 100)), 2);
         $periodEnd = $billingPeriod === 'yearly' ? now()->addYear() : now()->addMonth();
+        $currency = $features->first()?->currency ?? 'PKR';
 
         $slug = Tenant::makeSlug($data['restaurant_name']);
         $logoPath = null;
@@ -99,11 +101,12 @@ class TenantController extends Controller
                 $data,
                 $slug,
                 $logoPath,
-                $plan,
+                $features,
                 $billingPeriod,
                 $discountPercent,
                 $chargeAmount,
                 $periodEnd,
+                $currency,
             ) {
                 $ownerParts = preg_split('/\s+/', trim($data['owner_name']), 2) ?: [];
                 $ownerFirst = $ownerParts[0] ?? $data['owner_name'];
@@ -122,6 +125,7 @@ class TenantController extends Controller
                     'owner_cnic' => $data['owner_cnic'] ?? null,
                     'logo' => $logoPath,
                     'is_active' => true,
+                    'restaurant_qr_token' => (string) Str::uuid(),
                 ]);
 
                 $owner = User::query()->create([
@@ -135,9 +139,10 @@ class TenantController extends Controller
                     'email_verified_at' => now(),
                 ]);
 
+                $tenant->features()->sync($features->pluck('id')->all());
+
                 $subscription = TenantSubscription::query()->create([
                     'tenant_id' => $tenant->id,
-                    'subscription_plan_id' => $plan->id,
                     'billing_period' => $billingPeriod,
                     'discount_percent' => $discountPercent,
                     'amount' => $chargeAmount,
@@ -151,7 +156,7 @@ class TenantController extends Controller
                     'tenant_id' => $tenant->id,
                     'tenant_subscription_id' => $subscription->id,
                     'amount' => $chargeAmount,
-                    'currency' => $plan->currency,
+                    'currency' => $currency,
                     'period_start' => now()->toDateString(),
                     'period_end' => $periodEnd->toDateString(),
                     'paid_at' => now(),
@@ -172,6 +177,13 @@ class TenantController extends Controller
 
         /** @var Tenant $tenant */
         $tenant = $result['tenant'];
+
+        $this->activity->record('tenant.created', $tenant, [
+            'tenant_id' => $tenant->id,
+            'broadcast' => false,
+            'slug' => $tenant->slug,
+            'name' => $tenant->name,
+        ]);
 
         return response()->json([
             'tenant' => $this->tenantPayload($tenant->loadCount('users')),
@@ -210,7 +222,11 @@ class TenantController extends Controller
             'email' => ['sometimes', 'email', 'max:255', 'unique:tenants,email,'.$tenant->id],
             'is_active' => ['sometimes', 'boolean'],
             'logo' => ['nullable', 'file', 'mimes:png', 'max:2048'],
-            'subscription_plan_id' => ['sometimes', 'uuid', 'exists:subscription_plans,id'],
+            'feature_ids' => ['sometimes', 'array', 'min:1'],
+            'feature_ids.*' => [
+                'uuid',
+                Rule::exists('features', 'id')->where(fn ($query) => $query->where('is_active', true)),
+            ],
             'billing_period' => ['sometimes', 'in:monthly,yearly'],
             'discount_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'admin_password' => ['required', 'string'],
@@ -218,10 +234,10 @@ class TenantController extends Controller
 
         unset($data['admin_password']);
 
-        $planId = $data['subscription_plan_id'] ?? null;
+        $featureIds = $data['feature_ids'] ?? null;
         $billingPeriod = $data['billing_period'] ?? null;
         $discountInput = array_key_exists('discount_percent', $data) ? $data['discount_percent'] : null;
-        unset($data['subscription_plan_id'], $data['billing_period'], $data['discount_percent']);
+        unset($data['feature_ids'], $data['billing_period'], $data['discount_percent']);
 
         if (isset($data['restaurant_name'])) {
             $data['name'] = $data['restaurant_name'];
@@ -240,23 +256,43 @@ class TenantController extends Controller
             $data['logo'] = $request->file('logo')->store('tenant-logos', 'public');
         }
 
-        DB::transaction(function () use ($tenant, $data, $planId, $billingPeriod, $discountInput) {
+        $before = $tenant->only([
+            'name', 'slug', 'email', 'contact_number', 'other_contact_number',
+            'address_line_1', 'address_line_2', 'contact_person_name', 'owner_name', 'owner_cnic', 'is_active',
+        ]);
+
+        DB::transaction(function () use ($tenant, $data, $featureIds, $billingPeriod, $discountInput) {
             if ($data !== []) {
                 $tenant->update($data);
             }
 
-            if ($planId || $billingPeriod !== null || $discountInput !== null) {
-                $this->syncTenantSubscription(
-                    $tenant->fresh(),
-                    $planId,
-                    $billingPeriod,
-                    $discountInput,
-                );
+            $tenant = $tenant->fresh();
+
+            if ($featureIds !== null) {
+                $features = $this->resolveActiveFeatures($featureIds);
+                $tenant->features()->sync($features->pluck('id')->all());
+                $tenant->load('features');
+            }
+
+            if ($featureIds !== null || $billingPeriod !== null || $discountInput !== null) {
+                $this->syncTenantBilling($tenant, $billingPeriod, $discountInput);
             }
         });
 
+        $fresh = $tenant->fresh();
+        $this->activity->record('tenant.updated', $fresh, [
+            'tenant_id' => $fresh->id,
+            'broadcast' => false,
+            'before' => $before,
+            'after' => $fresh->only([
+                'name', 'slug', 'email', 'contact_number', 'other_contact_number',
+                'address_line_1', 'address_line_2', 'contact_person_name', 'owner_name', 'owner_cnic', 'is_active',
+            ]),
+            'subscription_changed' => $featureIds !== null || $billingPeriod !== null || $discountInput !== null,
+        ]);
+
         return response()->json([
-            'tenant' => $this->tenantPayload($tenant->fresh()->loadCount('users')),
+            'tenant' => $this->tenantPayload($fresh->loadCount('users')),
         ]);
     }
 
@@ -266,9 +302,15 @@ class TenantController extends Controller
 
         $tenant->update(['is_active' => true]);
 
+        $fresh = $tenant->fresh();
+        $this->activity->record('tenant.activated', $fresh, [
+            'tenant_id' => $fresh->id,
+            'broadcast' => false,
+        ]);
+
         return response()->json([
             'message' => 'Restaurant activated.',
-            'tenant' => $this->tenantPayload($tenant->fresh()->loadCount('users')),
+            'tenant' => $this->tenantPayload($fresh->loadCount('users')),
         ]);
     }
 
@@ -278,15 +320,23 @@ class TenantController extends Controller
 
         $tenant->update(['is_active' => false]);
 
+        $fresh = $tenant->fresh();
+        $this->activity->record('tenant.deactivated', $fresh, [
+            'tenant_id' => $fresh->id,
+            'broadcast' => false,
+        ]);
+
         return response()->json([
             'message' => 'Restaurant deactivated.',
-            'tenant' => $this->tenantPayload($tenant->fresh()->loadCount('users')),
+            'tenant' => $this->tenantPayload($fresh->loadCount('users')),
         ]);
     }
 
     public function destroy(Request $request, Tenant $tenant): JsonResponse
     {
         $this->assertAdminPassword($request);
+
+        $snapshot = $tenant->only(['id', 'name', 'slug', 'email', 'is_active']);
 
         DB::transaction(function () use ($tenant) {
             if ($tenant->logo) {
@@ -296,6 +346,15 @@ class TenantController extends Controller
             User::query()->where('tenant_id', $tenant->id)->delete();
             $tenant->delete();
         });
+
+        $this->activity->record('tenant.deleted', null, [
+            'tenant_id' => $snapshot['id'],
+            'broadcast' => false,
+            'subject_type' => Tenant::class,
+            'subject_id' => $snapshot['id'],
+            'subject_label' => $snapshot['name'] ?? null,
+            'properties' => ['deleted' => $snapshot],
+        ]);
 
         return response()->json([
             'message' => 'Restaurant deleted.',
@@ -307,8 +366,8 @@ class TenantController extends Controller
      */
     protected function tenantPayload(Tenant $tenant): array
     {
+        $tenant->loadMissing('features');
         $subscription = $tenant->activeSubscription();
-        $plan = $subscription?->plan;
 
         return [
             'id' => $tenant->id,
@@ -322,7 +381,8 @@ class TenantController extends Controller
             'contact_person_name' => $tenant->contact_person_name,
             'owner_name' => $tenant->owner_name,
             'owner_cnic' => $tenant->owner_cnic,
-            'location' => $tenant->address_line_1,
+            'full_address' => $tenant->full_address,
+            'location' => $tenant->full_address,
             'logo' => $tenant->logoUrl(),
             'is_active' => $tenant->is_active,
             'users_count' => $tenant->users_count ?? $tenant->users()->count(),
@@ -330,9 +390,9 @@ class TenantController extends Controller
             'has_signed_agreement' => (bool) $tenant->signed_agreement_path,
             'signed_agreement_url' => $tenant->signedAgreementUrl(),
             'signed_agreement_uploaded_at' => $tenant->signed_agreement_uploaded_at?->toIso8601String(),
+            'features' => $tenant->features->map(fn (Feature $feature) => $feature->apiPayload())->values()->all(),
             'subscription' => $subscription ? [
                 'id' => $subscription->id,
-                'subscription_plan_id' => $subscription->subscription_plan_id,
                 'billing_period' => $subscription->billing_period,
                 'discount_percent' => (float) $subscription->discount_percent,
                 'amount' => (float) $subscription->amount,
@@ -340,56 +400,70 @@ class TenantController extends Controller
                 'starts_at' => $subscription->starts_at?->toIso8601String(),
                 'ends_at' => $subscription->ends_at?->toIso8601String(),
                 'renews_at' => $subscription->renews_at?->toIso8601String(),
-                'plan' => $plan ? [
-                    'id' => $plan->id,
-                    'name' => $plan->name,
-                    'slug' => $plan->slug,
-                    'price_monthly' => (float) $plan->price_monthly,
-                    'price_yearly' => (float) $plan->price_yearly,
-                    'currency' => $plan->currency,
-                    'features' => $plan->features ?? [],
-                ] : null,
             ] : null,
             'created_at' => $tenant->created_at,
             'updated_at' => $tenant->updated_at,
         ];
     }
 
-    protected function syncTenantSubscription(
+    /**
+     * @param  list<string>  $featureIds
+     * @return \Illuminate\Support\Collection<int, Feature>
+     */
+    protected function resolveActiveFeatures(array $featureIds): \Illuminate\Support\Collection
+    {
+        $uniqueIds = array_values(array_unique($featureIds));
+
+        $features = Feature::query()
+            ->whereIn('id', $uniqueIds)
+            ->where('is_active', true)
+            ->get();
+
+        if ($features->count() !== count($uniqueIds)) {
+            throw ValidationException::withMessages([
+                'feature_ids' => ['One or more selected features are unavailable.'],
+            ]);
+        }
+
+        return $features;
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<int, Feature>  $features
+     */
+    protected function listPriceForFeatures(\Illuminate\Support\Collection $features, string $billingPeriod): float
+    {
+        return $features->sum(fn (Feature $feature): float => $feature->priceForPeriod($billingPeriod));
+    }
+
+    protected function syncTenantBilling(
         Tenant $tenant,
-        ?string $planId,
         ?string $billingPeriod,
         mixed $discountInput,
     ): void {
-        $subscription = $tenant->activeSubscription();
+        $tenant->loadMissing('features');
 
-        $plan = SubscriptionPlan::query()
-            ->whereKey($planId ?? $subscription?->subscription_plan_id)
-            ->where('is_active', true)
-            ->first();
-
-        if (! $plan) {
+        if ($tenant->features->isEmpty()) {
             throw ValidationException::withMessages([
-                'subscription_plan_id' => ['Selected plan is unavailable.'],
+                'feature_ids' => ['At least one active feature must be assigned to calculate billing.'],
             ]);
         }
+
+        $subscription = $tenant->activeSubscription();
 
         $period = $billingPeriod
             ?? $subscription?->billing_period
             ?? 'monthly';
 
-        // Empty/null discount clears it; otherwise keep the provided value.
-        // Discounted amount is stored and reused every billing cycle until removed.
         $discountPercent = $discountInput !== null
             ? $this->normalizeDiscountPercent($discountInput)
             : (float) ($subscription?->discount_percent ?? 0);
-        $listPrice = $plan->priceForPeriod($period);
+        $listPrice = $this->listPriceForFeatures($tenant->features, $period);
         $chargeAmount = round($listPrice * (1 - ($discountPercent / 100)), 2);
         $periodEnd = $period === 'yearly' ? now()->addYear() : now()->addMonth();
 
         if ($subscription) {
             $subscription->update([
-                'subscription_plan_id' => $plan->id,
                 'billing_period' => $period,
                 'discount_percent' => $discountPercent,
                 'amount' => $chargeAmount,
@@ -402,7 +476,6 @@ class TenantController extends Controller
 
         TenantSubscription::query()->create([
             'tenant_id' => $tenant->id,
-            'subscription_plan_id' => $plan->id,
             'billing_period' => $period,
             'discount_percent' => $discountPercent,
             'amount' => $chargeAmount,

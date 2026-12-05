@@ -8,6 +8,7 @@ use App\Http\Resources\OrderPayload;
 use App\Models\Order;
 use App\Models\TableSession;
 use App\Services\OrderWorkflow;
+use App\Services\TableSessionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -15,8 +16,11 @@ use Illuminate\Validation\ValidationException;
 
 class OrderController extends Controller
 {
-    public function store(Request $request, OrderWorkflow $workflow): JsonResponse
-    {
+    public function store(
+        Request $request,
+        OrderWorkflow $workflow,
+        TableSessionService $sessions,
+    ): JsonResponse {
         $data = $request->validate([
             'guest_token' => ['required', 'uuid'],
             'guest_name' => ['nullable', 'string', 'max:120'],
@@ -31,8 +35,10 @@ class OrderController extends Controller
 
         $session = TableSession::query()
             ->where('guest_token', $data['guest_token'])
-            ->where('status', 'open')
+            ->active()
             ->firstOrFail();
+
+        $sessions->assertPartySizeConfirmed($session);
 
         $order = $workflow->place(
             $session,

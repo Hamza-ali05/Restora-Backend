@@ -1,9 +1,14 @@
-# Laravel / PHP
+# Laravel / PHP dependencies & build
 /vendor
 /node_modules
 /public/build
 /public/hot
 /public/storage
+/public/css
+/public/js
+/public/mix-manifest.json
+
+# Runtime storage (keep directory markers via nested .gitignore files)
 /storage/*.key
 /storage/pail
 /storage/logs/*
@@ -16,6 +21,11 @@
 !/storage/framework/testing/.gitignore
 /storage/framework/views/*
 !/storage/framework/views/.gitignore
+/storage/app/private/*
+!/storage/app/private/.gitignore
+/storage/app/public/*
+!/storage/app/public/.gitignore
+/storage/debugbar
 /bootstrap/cache/*.php
 !/bootstrap/cache/.gitignore
 
@@ -26,6 +36,14 @@
 .env.backup
 .env.production
 auth.json
+*.pem
+*.p12
+*.key
+!/storage/framework/.gitignore
+credentials.json
+secrets.json
+*.crt
+*.csr
 
 # Local databases
 *.sqlite
@@ -33,30 +51,56 @@ auth.json
 /database/*.sqlite
 /database/*.sqlite-journal
 
-# Tests & caches
+# Tests, coverage & caches
 .phpunit.result.cache
 .phpunit.cache
 /.phpunit.cache
+/coverage
+/clover.xml
 .phpactor.json
+.php-cs-fixer.cache
+.php-cs-fixer.php
+.phpstan.result.cache
+_ide_helper.php
+_ide_helper_models.php
+.phpstorm.meta.php
 
 # Logs & OS
 *.log
 npm-debug.log*
 yarn-error.log*
+pnpm-debug.log*
 .DS_Store
 Thumbs.db
+Desktop.ini
+ehthumbs.db
 
-# IDE / editors
+# IDE / editors / AI local
 /.idea
 /.vscode
 /.fleet
 /.nova
 /.zed
+/.cursor
 *.swp
 *.swo
+*~
+*.code-workspace
 
-# Homestead / Vagrant
+# Homestead / Vagrant / Sail / Docker local overrides
 Homestead.json
 Homestead.yaml
 Vagrantfile
 .vagrant
+docker-compose.override.yml
+docker-compose.*.local.yml
+
+# Local runtimes / binaries
+/rr
+/frankenphp
+frankenphp
+horizon.log
+reverb.log
+
+# Server-local supervisor configs (host paths differ per machine)
+/deploy/

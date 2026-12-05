@@ -3,11 +3,13 @@
 namespace App\Http\Controllers\Api\Platform;
 
 use App\Http\Controllers\Controller;
+use App\Models\Feature;
 use App\Models\Tenant;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -88,21 +90,20 @@ class TenantAgreementController extends Controller
      */
     protected function viewData(Tenant $tenant): array
     {
+        $tenant->loadMissing('features');
         $subscription = $tenant->activeSubscription();
-        $plan = $subscription?->plan;
 
         $restoraLogoPath = public_path('images/restora-logo-light.png');
         $restaurantLogoPath = $tenant->logo
             ? Storage::disk('public')->path($tenant->logo)
             : null;
 
-        $billingPeriod = $subscription?->billing_period === 'yearly' ? 'Yearly' : 'Monthly';
-        $currency = $plan?->currency ?? 'PKR';
+        $billingPeriodKey = $subscription?->billing_period ?? 'monthly';
+        $billingPeriod = $billingPeriodKey === 'yearly' ? 'Yearly' : 'Monthly';
+        $currency = $tenant->features->first()?->currency ?? 'PKR';
         $amount = $subscription ? (float) $subscription->amount : 0;
-        $listPrice = $subscription && $plan
-            ? ($subscription->billing_period === 'yearly'
-                ? (float) $plan->price_yearly
-                : (float) $plan->price_monthly)
+        $listPrice = $subscription
+            ? $tenant->features->sum(fn (Feature $feature): float => $feature->priceForPeriod($billingPeriodKey))
             : 0;
         $discount = (float) ($subscription?->discount_percent ?? 0);
 
@@ -113,9 +114,11 @@ class TenantAgreementController extends Controller
 
         $agreementNumber = 'RST-AGR-'.strtoupper(substr(str_replace('-', '', $tenant->id), 0, 8));
 
+        $featureLineItems = $this->featureLineItems($tenant->features, $billingPeriodKey);
+        $featureNames = $tenant->features->pluck('name')->all();
+
         return [
             'tenant' => $tenant,
-            'plan' => $plan,
             'subscription' => $subscription,
             'billingPeriod' => $billingPeriod,
             'currency' => $currency,
@@ -127,7 +130,8 @@ class TenantAgreementController extends Controller
             'agreementDate' => now()->format('d F Y'),
             'effectiveDate' => $subscription?->starts_at?->format('d F Y') ?? now()->format('d F Y'),
             'renewalDate' => $subscription?->renews_at?->format('d F Y') ?? '—',
-            'features' => is_array($plan?->features) ? $plan->features : [],
+            'featureLineItems' => $featureLineItems,
+            'features' => $featureNames,
             'restoraLogoSrc' => is_file($restoraLogoPath) ? $this->fileToDataUri($restoraLogoPath) : null,
             'restaurantLogoSrc' => $restaurantLogoPath && is_file($restaurantLogoPath)
                 ? $this->fileToDataUri($restaurantLogoPath)
@@ -141,8 +145,8 @@ class TenantAgreementController extends Controller
      */
     protected function agreementPayload(Tenant $tenant): array
     {
+        $tenant->loadMissing('features');
         $subscription = $tenant->activeSubscription();
-        $plan = $subscription?->plan;
 
         return [
             'tenant_id' => $tenant->id,
@@ -150,12 +154,13 @@ class TenantAgreementController extends Controller
             'owner_name' => $tenant->owner_name,
             'logo' => $tenant->logoUrl(),
             'agreement_number' => 'RST-AGR-'.strtoupper(substr(str_replace('-', '', $tenant->id), 0, 8)),
-            'plan_name' => $plan?->name,
+            'selected_features' => $tenant->features->map(fn (Feature $feature) => $feature->apiPayload())->values()->all(),
             'billing_period' => $subscription?->billing_period,
             'amount' => $subscription ? (float) $subscription->amount : null,
-            'currency' => $plan?->currency ?? 'PKR',
+            'currency' => $tenant->features->first()?->currency ?? 'PKR',
             'discount_percent' => (float) ($subscription?->discount_percent ?? 0),
-            'features' => is_array($plan?->features) ? $plan->features : [],
+            'features' => $tenant->features->pluck('name')->all(),
+            'feature_names' => $tenant->features->pluck('name')->all(),
             'effective_date' => $subscription?->starts_at?->toDateString(),
             'renewal_date' => $subscription?->renews_at?->toDateString(),
             // Relative paths keep the SPA origin (and session cookies) via the Vite proxy.
@@ -165,6 +170,19 @@ class TenantAgreementController extends Controller
             'signed_agreement_url' => $tenant->signedAgreementUrl(),
             'signed_agreement_uploaded_at' => $tenant->signed_agreement_uploaded_at?->toIso8601String(),
         ];
+    }
+
+    /**
+     * @param  Collection<int, Feature>  $features
+     * @return list<array{name: string, price: float, currency: string}>
+     */
+    protected function featureLineItems(Collection $features, string $billingPeriod): array
+    {
+        return $features->map(fn (Feature $feature): array => [
+            'name' => $feature->name,
+            'price' => $feature->priceForPeriod($billingPeriod),
+            'currency' => $feature->currency,
+        ])->values()->all();
     }
 
     protected function fileToDataUri(string $path): string

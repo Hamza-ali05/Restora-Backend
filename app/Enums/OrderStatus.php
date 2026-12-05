@@ -2,6 +2,8 @@
 
 namespace App\Enums;
 
+use App\Models\Order;
+
 enum OrderStatus: string
 {
     case Pending = 'pending';
@@ -19,15 +21,17 @@ enum OrderStatus: string
         return array_column(self::cases(), 'value');
     }
 
-    public function label(): string
+    public function label(?Order $order = null): string
     {
         return match ($this) {
-            self::Pending => 'Awaiting floor manager',
-            self::Accepted => 'Sent to kitchen',
-            self::Preparing => 'Preparing your order',
+            self::Pending => 'Awaiting confirmation',
+            self::Accepted => 'Order confirmed',
+            self::Preparing => 'Kitchen preparing',
             self::Ready => 'Ready for serving',
             self::Delivered => 'Delivered to table',
-            self::Cancelled => 'Cancelled',
+            self::Cancelled => $order?->rejection_reason_code
+                ? 'Unapproved'
+                : 'Cancelled',
         };
     }
 

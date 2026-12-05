@@ -430,7 +430,7 @@
     <p>
       This Agreement sets out the terms under which Restora provides digital restaurant
       services to <strong>{{ $tenant->name }}</strong> (the “Restaurant”), and under which
-      the Restaurant pays for the selected subscription plan. Both parties agree to act in
+      the Restaurant pays for the selected product features. Both parties agree to act in
       good faith to keep guest, staff, and business data secure while delivering a reliable
       dining operations experience.
     </p>
@@ -439,7 +439,7 @@
     <p>Restora shall provide the Restaurant with access to the Restora platform, which may include:</p>
     <ul class="clauses">
       <li>Tenant website and ordering experience for the Restaurant’s brand and guests.</li>
-      <li>Menu, table, order, kitchen, floor, and staff operational tools as enabled by the selected plan.</li>
+      <li>Menu, table, order, kitchen, floor, and staff operational tools as enabled by the selected features.</li>
       <li>Hosting, updates, and reasonable platform maintenance for the contracted services.</li>
       <li>Account isolation so the Restaurant’s operational data remains associated with this tenant only.</li>
     </ul>
@@ -461,30 +461,36 @@
     <h2 class="section">5. Restaurant payment obligations</h2>
     <p>
       <strong>{{ $tenant->name }}</strong> agrees to pay Restora the fees for the selected
-      subscription plan on the billing schedule below. Payment is due on each renewal /
+      product features on the billing schedule below. Payment is due on each renewal /
       due date stated on the Restaurant’s subscription record. Failure to pay may result
       in service suspension under Section 7.
     </p>
 
     <div class="plan-box">
-      <p class="plan-title">Selected plan — {{ $plan?->name ?? 'Custom / Unassigned' }}</p>
+      <p class="plan-title">Selected features</p>
       <table class="plan-grid">
         <tr>
           <td><span class="lbl">Billing period:</span> <strong>{{ $billingPeriod }}</strong></td>
           <td><span class="lbl">Currency:</span> <strong>{{ $currency }}</strong></td>
         </tr>
         <tr>
-          <td><span class="lbl">List price:</span> <strong>{{ number_format($listPrice, 0) }} {{ $currency }}</strong></td>
+          <td><span class="lbl">List price (total):</span> <strong>{{ number_format($listPrice, 0) }} {{ $currency }}</strong></td>
           <td><span class="lbl">Discount:</span> <strong>{{ number_format($discount, 2) }}%</strong></td>
         </tr>
         <tr>
           <td colspan="2"><span class="lbl">Amount payable each cycle:</span> <strong>{{ number_format($amount, 0) }} {{ $currency }}</strong></td>
         </tr>
       </table>
-      @if (count($features) > 0)
+      @if (count($featureLineItems) > 0)
         <ul class="features">
-          @foreach ($features as $feature)
-            <li>{{ is_string($feature) ? $feature : json_encode($feature) }}</li>
+          @foreach ($featureLineItems as $item)
+            <li>{{ $item['name'] }} — {{ number_format($item['price'], 0) }} {{ $item['currency'] }} / cycle</li>
+          @endforeach
+        </ul>
+      @elseif (count($features) > 0)
+        <ul class="features">
+          @foreach ($features as $featureName)
+            <li>{{ $featureName }}</li>
           @endforeach
         </ul>
       @endif
@@ -555,13 +561,13 @@
     <ul class="clauses">
       <li>Provide accurate business, owner, and contact information and keep it updated in Restora.</li>
       <li>Use the platform lawfully and ensure menu, pricing, and guest communications are accurate.</li>
-      <li>Pay the selected plan amount on time and respond promptly to billing notices.</li>
+      <li>Pay the agreed subscription amount on time and respond promptly to billing notices.</li>
       <li>Not attempt to circumvent tenant isolation, security controls, or licensing of the Restora platform.</li>
     </ul>
 
     <h2 class="section">9. General</h2>
     <ul class="clauses">
-      <li>This document is generated specifically for <strong>{{ $tenant->name }}</strong> and reflects the plan and commercial terms on record at issuance.</li>
+      <li>This document is generated specifically for <strong>{{ $tenant->name }}</strong> and reflects the features and commercial terms on record at issuance.</li>
       <li>A signed copy uploaded by Restora’s platform administrator constitutes the executed agreement for operational purposes.</li>
       <li>If any clause is held unenforceable, the remaining clauses continue in effect.</li>
     </ul>

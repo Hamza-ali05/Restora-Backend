@@ -23,6 +23,7 @@ class OrderItem extends Model
         'unit_price',
         'line_total',
         'notes',
+        'usage_logged',
     ];
 
     /**
@@ -34,6 +35,7 @@ class OrderItem extends Model
             'quantity' => 'integer',
             'unit_price' => 'decimal:2',
             'line_total' => 'decimal:2',
+            'usage_logged' => 'boolean',
         ];
     }
 

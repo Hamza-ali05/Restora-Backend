@@ -12,10 +12,11 @@ class OrderPayload
      */
     public static function make(Order $order, bool $public = false): array
     {
-        $order->loadMissing(['items', 'payment', 'events', 'diningTable', 'tableSession']);
+        $order->loadMissing(['items', 'payment', 'events', 'diningTable.floor', 'tableSession', 'tenant']);
 
         $stages = collect($order->events)->map(fn ($event) => [
             'id' => $event->id,
+            'type' => $event->type ?? 'status_change',
             'from_status' => $event->from_status?->value,
             'to_status' => $event->to_status->value,
             'label' => $event->label,
@@ -28,7 +29,7 @@ class OrderPayload
             'id' => $order->id,
             'order_number' => $order->order_number,
             'status' => $order->status->value,
-            'status_label' => $order->status->label(),
+            'status_label' => $order->status->label($order),
             'payment_method' => $order->payment_method->value,
             'subtotal' => (float) $order->subtotal,
             'tax' => (float) $order->tax,
@@ -36,16 +37,23 @@ class OrderPayload
             'currency' => $order->currency,
             'notes' => $order->notes,
             'estimated_minutes' => $order->estimated_minutes,
-            'accepted_at' => $order->accepted_at,
+            'party_size' => $order->tableSession?->party_size,
+            'confirmed_at' => $order->confirmed_at,
             'preparing_at' => $order->preparing_at,
+            'kitchen_started_at' => $order->kitchen_started_at,
             'ready_at' => $order->ready_at,
             'delivered_at' => $order->delivered_at,
             'cancelled_at' => $order->cancelled_at,
+            'sla' => self::sla($order),
             'created_at' => $order->created_at,
             'dining_table' => $order->diningTable ? [
                 'id' => $order->diningTable->id,
                 'code' => $order->diningTable->code,
                 'label' => $order->diningTable->label,
+                'floor' => $order->diningTable->floor ? [
+                    'id' => $order->diningTable->floor->id,
+                    'name' => $order->diningTable->floor->name,
+                ] : null,
             ] : null,
             'items' => $order->items->map(fn ($item) => [
                 'id' => $item->id,
@@ -67,6 +75,12 @@ class OrderPayload
             'timeline' => self::timeline($order),
         ];
 
+        if (! $public) {
+            $payload['rejection_reason_code'] = $order->rejection_reason_code?->value;
+            $payload['rejection_note'] = $order->rejection_note;
+            $payload['confirmed_by'] = $order->confirmed_by;
+        }
+
         if (! $public && $order->tableSession) {
             $payload['guest'] = [
                 'name' => $order->tableSession->guest_name,
@@ -80,13 +94,52 @@ class OrderPayload
     }
 
     /**
+     * @return array{due_at: mixed, seconds_remaining: int|null, state: string, escalation_level: int}|null
+     */
+    protected static function sla(Order $order): ?array
+    {
+        if ($order->sla_due_at === null && $order->confirmed_at === null) {
+            return null;
+        }
+
+        $dueAt = $order->sla_due_at;
+        $secondsRemaining = null;
+        $state = 'ok';
+        $level = (int) ($order->sla_escalation_level ?? 0);
+
+        if ($dueAt !== null) {
+            $secondsRemaining = (int) now()->diffInSeconds($dueAt, false);
+            if ($order->sla_breached_at !== null || $level >= 1 || $secondsRemaining < 0) {
+                $state = 'breached';
+            } else {
+                $windowSeconds = max(1, (int) ($order->confirmed_at
+                    ? $order->confirmed_at->diffInSeconds($dueAt)
+                    : 600));
+                $elapsedRatio = 1 - ($secondsRemaining / $windowSeconds);
+                if ($elapsedRatio >= 0.7) {
+                    $state = 'warning';
+                }
+            }
+        } elseif ($order->sla_breached_at !== null || $level >= 1) {
+            $state = 'breached';
+        }
+
+        return [
+            'due_at' => $dueAt,
+            'seconds_remaining' => $secondsRemaining,
+            'state' => $state,
+            'escalation_level' => $level,
+        ];
+    }
+
+    /**
      * @return list<array<string, mixed>>
      */
     protected static function timeline(Order $order): array
     {
         $flow = [
             'pending' => 'Order placed',
-            'accepted' => 'Floor manager accepted',
+            'accepted' => 'Order confirmed',
             'preparing' => 'Kitchen preparing',
             'ready' => 'Ready for waiter',
             'delivered' => 'Served at table',
@@ -111,7 +164,7 @@ class OrderPayload
         if ($cancelled) {
             $timeline[] = [
                 'key' => 'cancelled',
-                'label' => 'Cancelled',
+                'label' => $order->rejection_reason_code ? 'Unapproved' : 'Cancelled',
                 'done' => true,
                 'active' => true,
             ];

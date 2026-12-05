@@ -18,6 +18,7 @@ class OrderStatusEvent extends Model
     protected $fillable = [
         'tenant_id',
         'order_id',
+        'type',
         'from_status',
         'to_status',
         'label',

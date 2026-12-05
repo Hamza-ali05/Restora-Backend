@@ -9,6 +9,7 @@ enum PaymentStatus: string
     case Failed = 'failed';
     case Late = 'late';
     case Refunded = 'refunded';
+    case RefundDue = 'refund_due';
 
     /**
      * @return list<string>

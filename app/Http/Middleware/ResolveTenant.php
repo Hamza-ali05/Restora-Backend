@@ -22,7 +22,6 @@ class ResolveTenant
 
         $tenant = Tenant::query()
             ->where('slug', $slug)
-            ->where('is_active', true)
             ->first();
 
         if (! $tenant) {

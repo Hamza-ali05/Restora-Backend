@@ -73,7 +73,7 @@ class GameController extends Controller
         return TableSession::query()
             ->whereKey($tableSessionId)
             ->where('guest_token', $guestToken)
-            ->where('status', 'open')
+            ->active()
             ->firstOrFail();
     }
 

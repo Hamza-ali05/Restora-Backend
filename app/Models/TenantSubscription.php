@@ -6,7 +6,6 @@ use App\Enums\SubscriptionStatus;
 use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TenantSubscription extends Model
@@ -18,7 +17,6 @@ class TenantSubscription extends Model
      */
     protected $fillable = [
         'tenant_id',
-        'subscription_plan_id',
         'billing_period',
         'discount_percent',
         'amount',
@@ -43,35 +41,26 @@ class TenantSubscription extends Model
         ];
     }
 
-    public function plan(): BelongsTo
-    {
-        return $this->belongsTo(SubscriptionPlan::class, 'subscription_plan_id');
-    }
-
     public function payments(): HasMany
     {
         return $this->hasMany(SubscriptionPayment::class);
     }
 
     /**
-     * Recurring charge for the next billing cycle.
-     * Uses the stored discounted amount while a discount remains set;
-     * otherwise falls back to the plan list price for the billing period.
+     * Recurring charge for the next billing cycle (stored discounted amount).
      */
-    public function recurringAmount(?SubscriptionPlan $plan = null): float
+    public function recurringAmount(?float $listPriceSum = null): float
     {
-        $discount = (float) $this->discount_percent;
-
-        if ($discount > 0 && $this->amount !== null) {
+        if ($this->amount !== null) {
             return (float) $this->amount;
         }
 
-        $resolvedPlan = $plan ?? $this->plan;
+        if ($listPriceSum !== null) {
+            $discount = (float) $this->discount_percent;
 
-        if (! $resolvedPlan) {
-            return (float) ($this->amount ?? 0);
+            return round($listPriceSum * (1 - ($discount / 100)), 2);
         }
 
-        return $resolvedPlan->priceForPeriod($this->billing_period ?: 'monthly');
+        return 0.0;
     }
 }
