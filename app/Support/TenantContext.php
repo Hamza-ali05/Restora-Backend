@@ -3,6 +3,8 @@
 namespace App\Support;
 
 use App\Models\Tenant;
+use Closure;
+use Throwable;
 
 class TenantContext
 {
@@ -31,5 +33,28 @@ class TenantContext
     public static function check(): bool
     {
         return static::$tenant !== null;
+    }
+
+    /**
+     * Run a callback inside a temporary tenant context (jobs, commands, tests).
+     *
+     * @template TReturn
+     *
+     * @param  Closure(Tenant): TReturn  $callback
+     * @return TReturn
+     *
+     * @throws Throwable
+     */
+    public static function run(Tenant $tenant, Closure $callback): mixed
+    {
+        $previous = static::$tenant;
+
+        static::set($tenant);
+
+        try {
+            return $callback($tenant);
+        } finally {
+            static::set($previous);
+        }
     }
 }

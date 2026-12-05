@@ -22,7 +22,17 @@ class SupportMessageController extends Controller
 
         $messages = $query->get()->map(fn (SupportMessage $m) => $this->payload($m));
 
-        return response()->json(['messages' => $messages]);
+        return response()->json([
+            'messages' => $messages,
+            'unread_count' => SupportMessage::unreadCount(),
+        ]);
+    }
+
+    public function unreadCount(): JsonResponse
+    {
+        return response()->json([
+            'unread_count' => SupportMessage::unreadCount(),
+        ]);
     }
 
     public function show(SupportMessage $supportMessage): JsonResponse
@@ -33,6 +43,7 @@ class SupportMessageController extends Controller
 
         return response()->json([
             'message' => $this->payload($supportMessage->fresh()),
+            'unread_count' => SupportMessage::unreadCount(),
         ]);
     }
 
@@ -46,6 +57,7 @@ class SupportMessageController extends Controller
 
         return response()->json([
             'message' => $this->payload($supportMessage->fresh()),
+            'unread_count' => SupportMessage::unreadCount(),
         ]);
     }
 

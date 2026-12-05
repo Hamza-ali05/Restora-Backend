@@ -20,9 +20,9 @@ return [
     'stateful' => array_values(array_filter(array_map('trim', explode(',', env(
         'SANCTUM_STATEFUL_DOMAINS',
         'localhost,localhost:5173,127.0.0.1,127.0.0.1:5173,::1,'.
-        'restora.com,www.restora.com'
+        '*.localhost,*.localhost:5173,'.
+        'restora.com,www.restora.com,*.restora.com'
     ))))),
-
 
     /*
     |--------------------------------------------------------------------------

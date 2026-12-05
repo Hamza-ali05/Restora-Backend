@@ -16,7 +16,8 @@ trait BelongsToTenant
     public static function bootBelongsToTenant(): void
     {
         static::creating(function (Model $model): void {
-            if ($model->getAttribute('tenant_id')) {
+            // Respect an explicitly provided tenant_id, including null (platform users).
+            if (array_key_exists('tenant_id', $model->getAttributes())) {
                 return;
             }
 

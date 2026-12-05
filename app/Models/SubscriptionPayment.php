@@ -2,13 +2,15 @@
 
 namespace App\Models;
 
+use App\Enums\PaymentStatus;
+use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class SubscriptionPayment extends Model
 {
-    use HasUuids;
+    use BelongsToTenant, HasUuids;
 
     /**
      * @var list<string>
@@ -21,6 +23,7 @@ class SubscriptionPayment extends Model
         'period_start',
         'period_end',
         'paid_at',
+        'due_at',
         'status',
         'note',
     ];
@@ -35,12 +38,9 @@ class SubscriptionPayment extends Model
             'period_start' => 'date',
             'period_end' => 'date',
             'paid_at' => 'datetime',
+            'due_at' => 'datetime',
+            'status' => PaymentStatus::class,
         ];
-    }
-
-    public function tenant(): BelongsTo
-    {
-        return $this->belongsTo(Tenant::class);
     }
 
     public function subscription(): BelongsTo
