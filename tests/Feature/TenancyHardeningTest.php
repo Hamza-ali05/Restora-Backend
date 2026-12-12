@@ -196,6 +196,38 @@ class TenancyHardeningTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_tenant_login_works_when_stateful_env_lists_only_central_domains(): void
+    {
+        $env = [
+            'SANCTUM_STATEFUL_DOMAINS' => 'app.example.com,www.app.example.com',
+            'TENANT_BASE_DOMAIN' => 'app.example.com',
+        ];
+        $original = [$_ENV, $_SERVER];
+
+        try {
+            $_ENV = [...$_ENV, ...$env];
+            $_SERVER = [...$_SERVER, ...$env];
+            config(['sanctum.stateful' => (require config_path('sanctum.php'))['stateful']]);
+        } finally {
+            [$_ENV, $_SERVER] = $original;
+        }
+
+        $tenant = Tenant::factory()->create(['slug' => 'stateful-test', 'is_active' => true]);
+        User::factory()->superAdmin($tenant)->create([
+            'email' => 'owner@example.com',
+            'password' => 'password',
+        ]);
+
+        $this->withHeaders([
+            'X-Tenant-Slug' => $tenant->slug,
+            'Origin' => 'https://stateful-test.app.example.com',
+            'Referer' => 'https://stateful-test.app.example.com/login',
+        ])->postJson('/api/auth/login', [
+            'email' => 'owner@example.com',
+            'password' => 'password',
+        ])->assertOk();
+    }
+
     /**
      * @return array<string, string>
      */

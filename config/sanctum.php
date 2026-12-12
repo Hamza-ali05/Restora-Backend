@@ -22,7 +22,8 @@ return [
         'localhost,localhost:5173,127.0.0.1,127.0.0.1:5173,::1,'.
         '*.localhost,*.localhost:5173,'.
         'restora.com,www.restora.com,*.restora.com'
-    ))))),
+    // Tenant subdomains always need a session to sign in, whatever the env lists.
+    ).',*.'.ltrim(trim((string) env('TENANT_BASE_DOMAIN', 'restora.com')), '.'))))),
 
     /*
     |--------------------------------------------------------------------------
