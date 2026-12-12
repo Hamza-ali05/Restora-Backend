@@ -110,6 +110,36 @@ class BroadcastDispatcherTest extends TestCase
         });
     }
 
+    public function test_tenant_login_succeeds_when_broadcast_server_is_unreachable(): void
+    {
+        config([
+            'broadcasting.default' => 'reverb',
+            'broadcasting.connections.reverb.key' => 'dummy-key',
+            'broadcasting.connections.reverb.secret' => 'dummy-secret',
+            'broadcasting.connections.reverb.app_id' => 'dummy-app',
+            'broadcasting.connections.reverb.options' => [
+                'host' => '127.0.0.1',
+                'port' => 1,
+                'scheme' => 'http',
+                'useTLS' => false,
+            ],
+        ]);
+
+        $tenant = Tenant::factory()->create(['slug' => 'bcast-down', 'is_active' => true]);
+        User::factory()->manager($tenant)->create([
+            'email' => 'manager@example.com',
+            'password' => 'secret-pass',
+        ]);
+
+        $this->withHeaders([
+            'X-Tenant-Slug' => $tenant->slug,
+            'Origin' => 'http://bcast-down.localhost:5173',
+        ])->postJson('/api/auth/login', [
+            'email' => 'manager@example.com',
+            'password' => 'secret-pass',
+        ])->assertOk();
+    }
+
     public function test_tenant_channels_helpers_match_expected_names(): void
     {
         $tenantId = (string) Str::uuid();
