@@ -238,13 +238,24 @@ class BroadcastDispatcher
         // Defer the whole dispatch while a DB transaction is open so
         // ShouldBroadcastNow (dispatchNow) still waits for commit.
         if (DB::transactionLevel() > 0) {
-            DB::afterCommit(static function () use ($event) {
-                broadcast($event);
-            });
+            DB::afterCommit(fn () => $this->broadcastSafely($event));
 
             return;
         }
 
-        broadcast($event);
+        $this->broadcastSafely($event);
+    }
+
+    /**
+     * Realtime updates are best-effort: an unreachable broadcast server must
+     * be logged, never fail the request (login, order, etc.) that raised it.
+     */
+    protected function broadcastSafely(object $event): void
+    {
+        try {
+            broadcast($event);
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 }

@@ -33,7 +33,7 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            'serve' => false, // Would claim /storage/*, which belongs to the public disk.
             'throw' => false,
             'report' => false,
         ],
@@ -43,6 +43,7 @@ return [
             'root' => storage_path('app/public'),
             'url' => rtrim(env('APP_URL', 'http://localhost'), '/').'/storage',
             'visibility' => 'public',
+            'serve' => true, // Serves /storage/* when the public/storage symlink is missing.
             'throw' => false,
             'report' => false,
         ],
