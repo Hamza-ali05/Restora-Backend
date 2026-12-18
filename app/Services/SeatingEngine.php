@@ -157,10 +157,15 @@ class SeatingEngine
             ->when($heldIds !== [], fn ($q) => $q->whereNotIn('id', $heldIds))
             ->get()
             ->filter(fn (DiningTable $t) => $t->effectiveCapacity() >= $partySize)
-            ->sortBy([
-                fn (DiningTable $t) => $t->effectiveCapacity(),
-                fn (DiningTable $t) => $t->floor?->sort_order ?? 9999,
-                ['label', 'asc'],
+            // Smallest table that fits, then floor order, then label.
+            ->sort(fn (DiningTable $a, DiningTable $b) => [
+                $a->effectiveCapacity(),
+                $a->floor?->sort_order ?? 9999,
+                (string) $a->label,
+            ] <=> [
+                $b->effectiveCapacity(),
+                $b->floor?->sort_order ?? 9999,
+                (string) $b->label,
             ])
             ->first();
     }
@@ -429,9 +434,10 @@ class SeatingEngine
     /**
      * Forecast rows for occupied tables.
      *
+     * @param  string|list<string>|null  $floorId
      * @return list<array<string, mixed>>
      */
-    public function forecast(?CarbonInterface $now = null, ?string $floorId = null): array
+    public function forecast(?CarbonInterface $now = null, string|array|null $floorId = null): array
     {
         $now = CarbonImmutable::instance($now ?? now());
 
@@ -442,7 +448,7 @@ class SeatingEngine
             ->orderBy('label');
 
         if ($floorId) {
-            $tablesQuery->where('floor_id', $floorId);
+            $tablesQuery->whereIn('floor_id', (array) $floorId);
         }
 
         $tables = $tablesQuery->get();

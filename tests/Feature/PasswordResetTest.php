@@ -66,12 +66,12 @@ class PasswordResetTest extends TestCase
             ->postJson('/api/auth/reset-password', [
                 'email' => $waiter->email,
                 'token' => $token,
-                'password' => 'BrandNewP@ss1',
-                'password_confirmation' => 'BrandNewP@ss1',
+                'password' => 'BrandNew@P1',
+                'password_confirmation' => 'BrandNew@P1',
             ])
             ->assertOk();
 
-        $this->assertTrue(Hash::check('BrandNewP@ss1', $waiter->fresh()->password));
+        $this->assertTrue(Hash::check('BrandNew@P1', $waiter->fresh()->password));
     }
 
     public function test_platform_forgot_only_for_platform_super_admin(): void

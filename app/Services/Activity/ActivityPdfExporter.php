@@ -13,13 +13,16 @@ use Symfony\Component\HttpFoundation\Response;
 
 class ActivityPdfExporter
 {
+    /** Hard ceiling so an unfiltered export cannot exhaust memory. */
+    private const MAX_ROWS = 5000;
+
     /**
      * @param  Builder<ActivityLog>  $builder
      */
     public function download(
         Builder $builder,
-        Carbon $from,
-        Carbon $to,
+        ?Carbon $from,
+        ?Carbon $to,
         string $title,
         bool $showTenant = false,
     ): Response {
@@ -30,8 +33,12 @@ class ActivityPdfExporter
         /** @var Collection<int, array<string, string>> $rows */
         $rows = collect();
 
-        $builder->orderBy('created_at')->orderBy('id')->chunk(200, function ($chunk) use (&$rows, $tenants, $showTenant) {
+        $builder->orderByDesc('created_at')->orderByDesc('id')->chunk(200, function ($chunk) use (&$rows, $tenants, $showTenant) {
             foreach ($chunk as $log) {
+                if ($rows->count() >= self::MAX_ROWS) {
+                    return false;
+                }
+
                 /** @var ActivityLog $log */
                 $tenantLabel = '—';
                 if ($showTenant && $log->tenant_id) {
@@ -39,9 +46,9 @@ class ActivityPdfExporter
                     $tenantLabel = $tenant?->name ?? (string) $log->tenant_id;
                 }
 
-                $actor = trim(($log->actor_name ?? '—').($log->actor_role ? ' · '.str_replace('_', ' ', (string) $log->actor_role) : ''));
+                $actor = trim(($log->actor_name ?? '—').($log->actor_role ? ' · '.Str::headline((string) $log->actor_role) : ''));
                 $event = trim(
-                    str_replace(['.', '_'], [' ', ' '], (string) $log->action)
+                    Str::headline(str_replace('.', ' ', (string) $log->action))
                     .($log->subject_label ? ' · '.$log->subject_label : '')
                 );
 
@@ -50,13 +57,19 @@ class ActivityPdfExporter
                     'tenant' => $tenantLabel,
                     'event' => $event,
                     'actor' => $actor,
-                    'severity' => (string) ($log->severity ?? 'info'),
+                    'severity' => Str::headline((string) ($log->severity ?? 'info')),
                 ]);
             }
         });
 
-        $subtitle = 'From '.$from->toDateString().' to '.$to->toDateString().' · '.$rows->count().' events';
-        $filename = Str::slug($title).'-'.$from->toDateString().'_'.$to->toDateString().'.pdf';
+        $range = match (true) {
+            $from && $to => 'From '.$from->toDateString().' to '.$to->toDateString(),
+            (bool) $from => 'From '.$from->toDateString(),
+            (bool) $to => 'Up to '.$to->toDateString(),
+            default => 'All dates',
+        };
+        $subtitle = $range.' · '.$rows->count().' events';
+        $filename = Str::slug($title).'-'.now()->format('Y-m-d_His').'.pdf';
 
         $pdf = Pdf::loadView('activity.export-pdf', [
             'title' => $title,

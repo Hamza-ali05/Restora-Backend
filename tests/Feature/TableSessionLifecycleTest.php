@@ -45,7 +45,7 @@ class TableSessionLifecycleTest extends TestCase
         $this->assertSame(TableStatus::Occupied, $table->status);
     }
 
-    public function test_party_size_required_before_order_and_capacity_validation(): void
+    public function test_guest_can_order_without_party_size_and_capacity_validation(): void
     {
         [$tenant, $table, $item] = $this->tenantWithMenu();
 
@@ -54,17 +54,6 @@ class TableSessionLifecycleTest extends TestCase
             ->assertOk();
 
         $guestToken = $scan->json('session.guest_token');
-
-        $this->withHeaders($this->tenantHeaders($tenant))
-            ->postJson('/api/public/orders', [
-                'guest_token' => $guestToken,
-                'payment_method' => 'pay_at_table',
-                'items' => [
-                    ['menu_item_id' => $item->id, 'quantity' => 1],
-                ],
-            ])
-            ->assertUnprocessable()
-            ->assertJsonPath('code', 'party_size_required');
 
         $this->withHeaders($this->tenantHeaders($tenant))
             ->postJson('/api/public/tables/'.$table->qr_token.'/party-size', [

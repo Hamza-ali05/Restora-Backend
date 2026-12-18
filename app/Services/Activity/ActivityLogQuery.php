@@ -61,11 +61,11 @@ class ActivityLogQuery
                 });
         }
         if ($request->filled('q')) {
-            $q = '%'.$request->string('q')->toString().'%';
+            $q = '%'.addcslashes(trim($request->string('q')->toString()), '%_\\').'%';
             $query->where(function (Builder $inner) use ($q) {
-                $inner->where('subject_label', 'like', $q)
-                    ->orWhere('actor_name', 'like', $q)
-                    ->orWhere('action', 'like', $q);
+                $inner->whereLike('subject_label', $q)
+                    ->orWhereLike('actor_name', $q)
+                    ->orWhereLike('action', $q);
             });
         }
 

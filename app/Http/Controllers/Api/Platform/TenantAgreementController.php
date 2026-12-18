@@ -48,7 +48,7 @@ class TenantAgreementController extends Controller
         $this->assertAdminPassword($request);
 
         $request->validate([
-            'signed_agreement' => ['required', 'file', 'mimes:pdf', 'max:10240'],
+            'signed_agreement' => ['required', 'file', 'mimes:pdf,doc,docx', 'max:10240'],
         ]);
 
         if ($tenant->signed_agreement_path) {
@@ -74,13 +74,19 @@ class TenantAgreementController extends Controller
             abort(404, 'Signed agreement not found.');
         }
 
-        $filename = 'Signed-Agreement-'.$tenant->slug.'.pdf';
+        $extension = strtolower(pathinfo($tenant->signed_agreement_path, PATHINFO_EXTENSION)) ?: 'pdf';
+        $mime = match ($extension) {
+            'doc' => 'application/msword',
+            'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            default => 'application/pdf',
+        };
+        $filename = 'Signed-Agreement-'.$tenant->slug.'.'.$extension;
 
         return response()->file(
             Storage::disk('public')->path($tenant->signed_agreement_path),
             [
-                'Content-Type' => 'application/pdf',
-                'Content-Disposition' => 'inline; filename="'.$filename.'"',
+                'Content-Type' => $mime,
+                'Content-Disposition' => ($extension === 'pdf' ? 'inline' : 'attachment').'; filename="'.$filename.'"',
             ]
         );
     }

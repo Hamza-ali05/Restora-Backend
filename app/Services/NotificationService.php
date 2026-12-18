@@ -7,6 +7,7 @@ use App\Enums\NotificationType;
 use App\Enums\UserRole;
 use App\Models\AppNotification;
 use App\Models\User;
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -198,14 +199,22 @@ class NotificationService
     /**
      * @return LengthAwarePaginator<int, AppNotification>
      */
-    public function listForUser(User $user, int $perPage = 30): LengthAwarePaginator
-    {
+    public function listForUser(
+        User $user,
+        int $perPage = 30,
+        ?CarbonInterface $from = null,
+        ?CarbonInterface $to = null,
+        bool $unreadOnly = false,
+    ): LengthAwarePaginator {
         return AppNotification::query()
             ->where('tenant_id', $user->tenant_id)
             ->where('user_id', $user->id)
-            ->orderByRaw('CASE WHEN read_at IS NULL THEN 0 ELSE 1 END')
+            ->when($from, fn ($q) => $q->where('created_at', '>=', $from))
+            ->when($to, fn ($q) => $q->where('created_at', '<=', $to))
+            ->when($unreadOnly, fn ($q) => $q->whereNull('read_at'))
             ->orderByDesc('created_at')
-            ->paginate($perPage);
+            ->orderByDesc('id')
+            ->paginate(max(1, min(100, $perPage)));
     }
 
     public function unreadCount(User $user): int

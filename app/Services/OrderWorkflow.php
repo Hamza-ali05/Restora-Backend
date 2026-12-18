@@ -22,6 +22,7 @@ use App\Models\OrderPayment;
 use App\Models\OrderStatusEvent;
 use App\Models\TableSession;
 use App\Models\Tenant;
+use App\Models\TenantPaymentMethod;
 use App\Models\User;
 use App\Services\Inventory\OrderInventoryService;
 use App\Support\KitchenSla;
@@ -41,12 +42,12 @@ class OrderWorkflow
     ) {}
 
     /**
-     * @param  list<array{menu_item_id?: string|null, menu_deal_id?: string|null, quantity: int, notes?: string|null, addon_ids?: list<string>}>  $lines
+     * @param  list<array{menu_item_id?: string|null, menu_deal_id?: string|null, quantity: int, notes?: string|null, addon_ids?: list<string>, addon_quantities?: array<string, int>}>  $lines
      */
     public function place(
         TableSession $session,
         array $lines,
-        PaymentMethod $paymentMethod,
+        TenantPaymentMethod $paymentMethod,
         ?string $notes = null,
         ?string $guestName = null,
         ?string $guestPhone = null,
@@ -60,8 +61,6 @@ class OrderWorkflow
                 'guest_token' => ['This table session is closed.'],
             ]);
         }
-
-        $this->sessions->assertPartySizeConfirmed($session);
 
         if ($lines === []) {
             throw ValidationException::withMessages([
@@ -78,7 +77,8 @@ class OrderWorkflow
             }
 
             $session->loadMissing('tenant');
-            $priced = $this->priceLines($lines, $session->tenant);
+            $taxPercent = (float) $paymentMethod->tax_rate_percent;
+            $priced = $this->priceLines($lines, $session->tenant, $taxPercent);
             $orderNumber = $this->nextOrderNumber($session->tenant_id);
 
             $order = Order::query()->create([
@@ -87,9 +87,10 @@ class OrderWorkflow
                 'dining_table_id' => $session->dining_table_id,
                 'order_number' => $orderNumber,
                 'status' => OrderStatus::Pending,
-                'payment_method' => $paymentMethod,
+                'payment_method' => $paymentMethod->method,
                 'subtotal' => $priced['subtotal'],
                 'tax' => $priced['tax'],
+                'tax_rate_percent' => $taxPercent,
                 'total' => $priced['total'],
                 'currency' => 'PKR',
                 'notes' => $notes,
@@ -110,20 +111,21 @@ class OrderWorkflow
                         'order_item_id' => $orderItem->id,
                         'menu_addon_id' => $addonRow['menu_addon_id'],
                         'name' => $addonRow['name'],
+                        'quantity' => $addonRow['quantity'],
                         'unit_price' => $addonRow['unit_price'],
                     ]);
                 }
             }
 
-            $settlesNow = $paymentMethod->settlesImmediately();
+            $settlesNow = PaymentMethod::tryFrom($paymentMethod->method)?->settlesImmediately() ?? false;
             OrderPayment::query()->create([
                 'tenant_id' => $session->tenant_id,
                 'order_id' => $order->id,
-                'method' => $paymentMethod,
+                'method' => $paymentMethod->method,
                 'amount' => $priced['total'],
                 'currency' => 'PKR',
                 'status' => $settlesNow ? PaymentStatus::Paid : PaymentStatus::Pending,
-                'reference' => strtoupper(substr($paymentMethod->value, 0, 3)).'-'.substr($order->id, 0, 8),
+                'reference' => strtoupper(substr($paymentMethod->method, 0, 3)).'-'.substr($order->id, 0, 8),
                 'paid_at' => $settlesNow ? now() : null,
             ]);
 
@@ -368,7 +370,7 @@ class OrderWorkflow
     }
 
     /**
-     * @param  list<array{menu_item_id?: string|null, menu_deal_id?: string|null, quantity: int, notes?: string|null, addon_ids?: list<string>}>  $lines
+     * @param  list<array{menu_item_id?: string|null, menu_deal_id?: string|null, quantity: int, notes?: string|null, addon_ids?: list<string>, addon_quantities?: array<string, int>}>  $lines
      * @return array{
      *   lines: list<array{menu_item_id: ?string, menu_deal_id: ?string, name: string, quantity: int, unit_price: float|string, line_total: float, notes: ?string, addons?: list<array{menu_addon_id: string, name: string, unit_price: float}>}>,
      *   subtotal: float,
@@ -377,7 +379,7 @@ class OrderWorkflow
      *   max_prep: int
      * }
      */
-    public function priceLines(array $lines, ?Tenant $tenant = null): array
+    public function priceLines(array $lines, ?Tenant $tenant = null, ?float $taxPercent = null): array
     {
         $menuIds = array_values(array_filter(array_column($lines, 'menu_item_id')));
         $dealIds = array_values(array_filter(array_column($lines, 'menu_deal_id')));
@@ -483,10 +485,12 @@ class OrderWorkflow
                         ]);
                     }
                     $addonPrice = (float) $addon->price;
-                    $addonsTotal += $addonPrice;
+                    $addonQty = max(1, min(10, (int) ($line['addon_quantities'][$addonId] ?? 1)));
+                    $addonsTotal += $addonPrice * $addonQty;
                     $addonRows[] = [
                         'menu_addon_id' => $addon->id,
                         'name' => $addon->name,
+                        'quantity' => $addonQty,
                         'unit_price' => $addonPrice,
                     ];
                 }
@@ -508,7 +512,7 @@ class OrderWorkflow
             ];
         }
 
-        $tax = round($subtotal * TaxRate::fraction($tenant), 2);
+        $tax = round($subtotal * (($taxPercent ?? TaxRate::for($tenant)) / 100), 2);
         $total = round($subtotal + $tax, 2);
 
         return [
@@ -529,7 +533,8 @@ class OrderWorkflow
     {
         $order->loadMissing(['items', 'tenant']);
         $subtotal = round((float) $order->items->sum(fn (OrderItem $item) => (float) $item->line_total), 2);
-        $tax = round($subtotal * TaxRate::fraction($order->tenant), 2);
+        $rate = $order->tax_rate_percent !== null ? (float) $order->tax_rate_percent : TaxRate::for($order->tenant);
+        $tax = round($subtotal * ($rate / 100), 2);
         $total = round($subtotal + $tax, 2);
 
         $order->fill([
@@ -546,9 +551,9 @@ class OrderWorkflow
         $allowed = match ($role) {
             UserRole::Manager, UserRole::SuperAdmin, UserRole::Admin => [
                 OrderStatus::Pending->value => [OrderStatus::Accepted, OrderStatus::Cancelled],
-                OrderStatus::Accepted->value => [OrderStatus::Preparing],
-                OrderStatus::Preparing->value => [OrderStatus::Ready],
-                OrderStatus::Ready->value => [OrderStatus::Delivered],
+                OrderStatus::Accepted->value => [OrderStatus::Preparing, OrderStatus::Cancelled],
+                OrderStatus::Preparing->value => [OrderStatus::Ready, OrderStatus::Cancelled],
+                OrderStatus::Ready->value => [OrderStatus::Delivered, OrderStatus::Cancelled],
             ],
             default => [],
         };

@@ -37,6 +37,7 @@ class OrderModificationTest extends TestCase
             ->postJson('/api/tenant/floor/orders/'.$order->id.'/transition', [
                 'status' => 'cancelled',
                 'rejection_reason_code' => 'out_of_stock',
+                'password' => 'password',
                 'rejection_note' => 'No burgers left',
             ])
             ->assertOk()

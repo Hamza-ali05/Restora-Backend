@@ -12,7 +12,20 @@ class NotificationController extends Controller
 {
     public function index(Request $request, NotificationService $notifications): JsonResponse
     {
-        $page = $notifications->listForUser($request->user(), (int) $request->integer('per_page', 30));
+        $request->validate([
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'unread' => ['nullable', 'boolean'],
+        ]);
+
+        $page = $notifications->listForUser(
+            $request->user(),
+            (int) $request->integer('per_page', 30),
+            $request->filled('from') ? $request->date('from')->startOfDay() : null,
+            $request->filled('to') ? $request->date('to')->endOfDay() : null,
+            $request->boolean('unread'),
+        );
 
         return response()->json([
             'notifications' => collect($page->items())->map(fn (AppNotification $n) => [
@@ -32,7 +45,10 @@ class NotificationController extends Controller
                 'last_page' => $page->lastPage(),
                 'per_page' => $page->perPage(),
                 'total' => $page->total(),
+                'from' => $page->firstItem(),
+                'to' => $page->lastItem(),
             ],
+            'unread_count' => $notifications->unreadCount($request->user()),
         ]);
     }
 

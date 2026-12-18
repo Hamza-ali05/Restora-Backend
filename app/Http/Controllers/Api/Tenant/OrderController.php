@@ -13,7 +13,9 @@ use App\Services\OrderWorkflow;
 use App\Support\ManagerFloorScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class OrderController extends Controller
 {
@@ -31,13 +33,17 @@ class OrderController extends Controller
         if ($status !== '') {
             $query->where('status', $status);
         } elseif (in_array($role, ['manager', 'admin', 'super_admin'], true)) {
-            $query->whereIn('status', [
-                OrderStatus::Pending->value,
-                OrderStatus::Accepted->value,
-                OrderStatus::Preparing->value,
-                OrderStatus::Ready->value,
-                OrderStatus::Delivered->value,
-            ]);
+            $query->where(function ($q) {
+                $q->whereIn('status', [
+                    OrderStatus::Pending->value,
+                    OrderStatus::Accepted->value,
+                    OrderStatus::Preparing->value,
+                    OrderStatus::Ready->value,
+                    OrderStatus::Delivered->value,
+                ])->orWhere(fn ($cancelled) => $cancelled
+                    ->where('status', OrderStatus::Cancelled->value)
+                    ->where('cancelled_at', '>=', now()->startOfDay()));
+            });
         }
 
         $orders = $query->limit(100)->get()->map(fn (Order $order) => OrderPayload::make($order));
@@ -64,7 +70,15 @@ class OrderController extends Controller
                 Rule::in(RejectionReasonCode::values()),
             ],
             'rejection_note' => ['nullable', 'string', 'max:1000'],
+            'password' => ['nullable', 'string', 'required_if:status,cancelled'],
         ]);
+
+        if ($data['status'] === OrderStatus::Cancelled->value
+            && ! Hash::check((string) ($data['password'] ?? ''), (string) $request->user()->password)) {
+            throw ValidationException::withMessages([
+                'password' => ['The password is incorrect.'],
+            ]);
+        }
 
         $updated = $workflow->transition(
             $order,

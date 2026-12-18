@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
 use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -33,7 +32,6 @@ class OrderPayment extends Model
     protected function casts(): array
     {
         return [
-            'method' => PaymentMethod::class,
             'amount' => 'decimal:2',
             'status' => PaymentStatus::class,
             'paid_at' => 'datetime',

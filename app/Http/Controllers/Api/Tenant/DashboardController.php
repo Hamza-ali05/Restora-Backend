@@ -3,12 +3,12 @@
 namespace App\Http\Controllers\Api\Tenant;
 
 use App\Enums\OrderStatus;
-use App\Enums\PaymentMethod;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Models\DiningTable;
 use App\Models\MenuItem;
 use App\Models\Order;
+use App\Models\TenantPaymentMethod;
 use App\Models\User;
 use App\Services\TenantUrlBuilder;
 use App\Support\TenantContext;
@@ -43,21 +43,18 @@ class DashboardController extends Controller
             ->whereDate('delivered_at', $today)
             ->sum('total');
 
+        $methodRows = TenantPaymentMethod::query()->get()->keyBy('method');
         $revenueByMethod = Order::query()
             ->where('status', OrderStatus::Delivered)
             ->whereDate('delivered_at', $today)
             ->select('payment_method', DB::raw('COUNT(*) as orders_count'), DB::raw('SUM(total) as amount'))
             ->groupBy('payment_method')
             ->get()
-            ->map(function ($row) {
-                $raw = $row->payment_method;
-                $value = $raw instanceof PaymentMethod ? $raw->value : (string) $raw;
-                $method = PaymentMethod::tryFrom($value) ?? PaymentMethod::Cash;
+            ->map(function ($row) use ($methodRows) {
+                $value = (string) $row->payment_method;
 
                 return [
-                    'method' => $method->value,
-                    'label' => $method->label(),
-                    'icon' => $method->iconKey(),
+                    ...TenantPaymentMethod::describe($value, $methodRows->get($value)),
                     'orders_count' => (int) $row->orders_count,
                     'amount' => (float) $row->amount,
                 ];

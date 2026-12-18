@@ -79,6 +79,8 @@ class StaffController extends Controller
 
         $profilePicture = $this->storeUpload($request->file('profile_picture'), 'staff-profiles');
         $cnicPicture = $this->storeUpload($request->file('cnic_picture'), 'staff-cnics');
+        $cnicBackPicture = $this->storeUpload($request->file('cnic_back_picture'), 'staff-cnics');
+        $floorIds = $role === UserRole::Manager ? array_values($data['floor_ids'] ?? []) : [];
 
         $user = User::query()->create([
             'tenant_id' => TenantContext::id(),
@@ -90,10 +92,12 @@ class StaffController extends Controller
             'address' => $data['address'] ?? null,
             'cnic_number' => $data['cnic_number'] ?? null,
             'cnic_picture' => $cnicPicture,
+            'cnic_back_picture' => $cnicBackPicture,
             'profile_picture' => $profilePicture,
             'password' => $password,
             'role' => $role,
-            'floor_id' => $role === UserRole::Manager ? ($data['floor_id'] ?? null) : null,
+            'floor_id' => $floorIds[0] ?? null,
+            'floor_ids' => $floorIds ?: null,
             'is_active' => $data['is_active'] ?? true,
             'email_verified_at' => $sendInvite ? null : now(),
             'must_change_password' => $sendInvite,
@@ -137,7 +141,7 @@ class StaffController extends Controller
             unset($data['password']);
         }
 
-        unset($data['cnic_picture'], $data['profile_picture'], $data['full_name']);
+        unset($data['cnic_picture'], $data['cnic_back_picture'], $data['profile_picture'], $data['full_name']);
 
         if ($request->hasFile('profile_picture')) {
             $path = $this->storeUpload($request->file('profile_picture'), 'staff-profiles');
@@ -147,12 +151,14 @@ class StaffController extends Controller
             $data['profile_picture'] = $path;
         }
 
-        if ($request->hasFile('cnic_picture')) {
-            $path = $this->storeUpload($request->file('cnic_picture'), 'staff-cnics');
-            if ($staff->cnic_picture) {
-                Storage::disk('public')->delete($staff->cnic_picture);
+        foreach (['cnic_picture', 'cnic_back_picture'] as $field) {
+            if ($request->hasFile($field)) {
+                $path = $this->storeUpload($request->file($field), 'staff-cnics');
+                if ($staff->{$field}) {
+                    Storage::disk('public')->delete($staff->{$field});
+                }
+                $data[$field] = $path;
             }
-            $data['cnic_picture'] = $path;
         }
 
         $becomingInactive = array_key_exists('is_active', $data) && $data['is_active'] === false && $staff->is_active;
@@ -166,6 +172,10 @@ class StaffController extends Controller
 
         if ($effectiveRole !== UserRole::Manager) {
             $data['floor_id'] = null;
+            $data['floor_ids'] = null;
+        } elseif (array_key_exists('floor_ids', $data)) {
+            $data['floor_ids'] = $data['floor_ids'] ?: null;
+            $data['floor_id'] = $data['floor_ids'][0] ?? null;
         }
 
         $before = $this->staffActivitySnapshot($staff);
@@ -212,6 +222,9 @@ class StaffController extends Controller
         }
         if ($staff->cnic_picture) {
             Storage::disk('public')->delete($staff->cnic_picture);
+        }
+        if ($staff->cnic_back_picture) {
+            Storage::disk('public')->delete($staff->cnic_back_picture);
         }
 
         $staff->delete();
@@ -283,6 +296,7 @@ class StaffController extends Controller
             'cnic_number' => $user->cnic_number,
             'role' => $user->role->value,
             'floor_id' => $user->floor_id,
+            'floor_ids' => $user->floor_ids ?? [],
             'is_active' => (bool) $user->is_active,
         ];
     }
@@ -305,6 +319,9 @@ class StaffController extends Controller
             'cnic_picture' => $user->cnic_picture
                 ? url('storage/'.$user->cnic_picture)
                 : null,
+            'cnic_back_picture' => $user->cnic_back_picture
+                ? url('storage/'.$user->cnic_back_picture)
+                : null,
             'profile_picture' => $user->profile_picture
                 ? url('storage/'.$user->profile_picture)
                 : null,
@@ -318,6 +335,7 @@ class StaffController extends Controller
                 default => $user->role->label(),
             },
             'floor_id' => $user->floor_id,
+            'floor_ids' => $user->floor_ids ?? ($user->floor_id ? [$user->floor_id] : []),
             'floor' => $user->floor
                 ? [
                     'id' => $user->floor->id,

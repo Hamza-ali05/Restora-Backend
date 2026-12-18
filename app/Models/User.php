@@ -32,10 +32,12 @@ class User extends Authenticatable implements CanResetPasswordContract
         'address',
         'cnic_number',
         'cnic_picture',
+        'cnic_back_picture',
         'password',
         'profile_picture',
         'role',
         'floor_id',
+        'floor_ids',
         'is_active',
         'must_change_password',
     ];
@@ -59,6 +61,7 @@ class User extends Authenticatable implements CanResetPasswordContract
             'role' => UserRole::class,
             'is_active' => 'boolean',
             'must_change_password' => 'boolean',
+            'floor_ids' => 'array',
         ];
     }
 

@@ -6,12 +6,10 @@ use App\Contracts\ActivityRecorder;
 use App\Enums\TableStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Tenant\BulkStoreDiningTablesRequest;
-use App\Http\Requests\Tenant\MergeDiningTablesRequest;
 use App\Http\Requests\Tenant\StoreDiningTableRequest;
 use App\Http\Requests\Tenant\UpdateDiningTableRequest;
 use App\Http\Requests\Tenant\UpdateTableStatusRequest;
 use App\Models\DiningTable;
-use App\Services\TableMergeService;
 use App\Services\TableStatusService;
 use App\Support\ManagerFloorScope;
 use App\Support\TenantContext;
@@ -26,7 +24,6 @@ class DiningTableController extends Controller
 {
     public function __construct(
         protected TableStatusService $tableStatuses,
-        protected TableMergeService $merges,
         protected ActivityRecorder $activity,
     ) {}
 
@@ -60,6 +57,8 @@ class DiningTableController extends Controller
         $label = $data['label'];
         $code = $data['code'] ?? $label;
 
+        $this->assertWithinTableLimit(1, 'label');
+
         $table = DiningTable::query()->create([
             'tenant_id' => TenantContext::id(),
             'floor_id' => $data['floor_id'],
@@ -82,6 +81,27 @@ class DiningTableController extends Controller
         return response()->json(['table' => $this->payload($table->load(['floor', 'tenant']))], 201);
     }
 
+    /**
+     * Enforce the platform-set table allowance (tenants.max_tables; NULL = unlimited).
+     */
+    protected function assertWithinTableLimit(int $adding, string $field): void
+    {
+        $limit = TenantContext::tenant()?->max_tables;
+        if ($limit === null) {
+            return;
+        }
+
+        $existing = DiningTable::query()->count();
+        if ($existing + $adding > $limit) {
+            $left = max(0, $limit - $existing);
+            throw ValidationException::withMessages([
+                $field => [$left === 0
+                    ? "Your plan allows {$limit} tables and all are in use. Contact Restora to add more."
+                    : "Your plan allows {$limit} tables — you can add {$left} more."],
+            ]);
+        }
+    }
+
     public function bulkStore(BulkStoreDiningTablesRequest $request): JsonResponse
     {
         $data = $request->validated();
@@ -89,6 +109,7 @@ class DiningTableController extends Controller
         $prefix = $data['prefix'] ?? 'T-';
         $start = (int) $data['start'];
         $count = (int) $data['count'];
+        $this->assertWithinTableLimit($count, 'count');
         $tenantId = TenantContext::id();
         $created = [];
 
@@ -178,11 +199,6 @@ class DiningTableController extends Controller
             ]);
         }
 
-        if ($diningTable->merged_into_table_id || $diningTable->mergedTables()->exists()) {
-            throw ValidationException::withMessages([
-                'table' => ['Unmerge this table before deleting it.'],
-            ]);
-        }
 
         $snapshot = $diningTable->only(['id', 'label', 'code', 'floor_id']);
         $diningTable->delete();
@@ -195,30 +211,6 @@ class DiningTableController extends Controller
         ]);
 
         return response()->json(['ok' => true]);
-    }
-
-    public function merge(MergeDiningTablesRequest $request): JsonResponse
-    {
-        $data = $request->validated();
-        $primary = DiningTable::query()->findOrFail($data['primary_table_id']);
-        $secondary = DiningTable::query()->findOrFail($data['secondary_table_id']);
-        ManagerFloorScope::assertTableAccessible($primary, $request->user());
-        ManagerFloorScope::assertTableAccessible($secondary, $request->user());
-
-        $table = $this->merges->merge($primary, $secondary);
-
-        return response()->json([
-            'table' => $this->payload($table),
-            'secondary' => $this->payload($secondary->fresh(['floor', 'tenant', 'mergedInto', 'mergedTables'])),
-        ]);
-    }
-
-    public function unmerge(DiningTable $diningTable): JsonResponse
-    {
-        ManagerFloorScope::assertTableAccessible($diningTable, request()->user());
-        $table = $this->merges->unmerge($diningTable);
-
-        return response()->json(['table' => $this->payload($table)]);
     }
 
     public function updateStatus(UpdateTableStatusRequest $request, DiningTable $diningTable): JsonResponse

@@ -95,7 +95,7 @@ class ComplaintService
     }
 
     /**
-     * @param  array{status?: string, type?: string, floor_id?: string}  $filters
+     * @param  array{status?: string, type?: string, floor_id?: string|list<string>}  $filters
      * @return LengthAwarePaginator<int, Complaint>
      */
     public function list(array $filters = [], int $perPage = 50): LengthAwarePaginator
@@ -111,7 +111,8 @@ class ComplaintService
             $query->where('type', $filters['type']);
         }
         if (! empty($filters['floor_id'])) {
-            $query->whereHas('diningTable', fn (Builder $q) => $q->where('floor_id', $filters['floor_id']));
+            $floorIds = (array) $filters['floor_id'];
+            $query->whereHas('diningTable', fn (Builder $q) => $q->whereIn('floor_id', $floorIds));
         }
 
         return $query->paginate($perPage);

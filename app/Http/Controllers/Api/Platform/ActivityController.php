@@ -82,19 +82,17 @@ class ActivityController extends Controller
     public function exportPdf(Request $request): Response
     {
         $request->validate([
-            'from' => ['required', 'date'],
-            'to' => ['required', 'date', 'after_or_equal:from'],
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
             'tenant_id' => ['nullable', 'uuid'],
         ]);
 
-        $from = $request->date('from')->startOfDay();
-        $to = $request->date('to')->endOfDay();
-        abort_if($from->diffInDays($to) > 31, 422, 'Export range cannot exceed 31 days.');
+        // Dates are optional: applyFilters() narrows by from/to only when supplied.
+        $from = $request->filled('from') ? $request->date('from')->startOfDay() : null;
+        $to = $request->filled('to') ? $request->date('to')->endOfDay() : null;
 
         $builder = $this->query->base($request->input('tenant_id'));
         $this->query->applyFilters($builder, $request);
-        $builder->whereBetween('created_at', [$from, $to]);
-
         return $this->pdfs->download($builder, $from, $to, 'Platform activity', showTenant: true);
     }
 

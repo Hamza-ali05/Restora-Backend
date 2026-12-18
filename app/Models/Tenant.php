@@ -37,6 +37,7 @@ class Tenant extends Model
         'signed_agreement_uploaded_at',
         'is_active',
         'tax_rate_percent',
+        'max_tables',
         'allow_negative_stock',
         'auto_disable_menu_items',
         'inventory_deduction_mode',
@@ -107,6 +108,7 @@ class Tenant extends Model
         return [
             'is_active' => 'boolean',
             'tax_rate_percent' => 'decimal:2',
+            'max_tables' => 'integer',
             'allow_negative_stock' => 'boolean',
             'auto_disable_menu_items' => 'boolean',
             'inventory_deduction_mode' => InventoryDeductionMode::class,
@@ -247,6 +249,7 @@ class Tenant extends Model
             'location' => $this->full_address,
             'logo' => $this->logoUrl(),
             'is_active' => $this->is_active,
+            'max_tables' => $this->max_tables,
             'feature_slugs' => $this->authFeatureSlugs(),
         ];
     }

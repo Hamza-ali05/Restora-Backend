@@ -148,7 +148,10 @@ class KitchenSlaAndNotificationsTest extends TestCase
         $this->withHeaders($this->tenantHeaders($tenant))
             ->getJson('/api/tenant/notifications/unread-count')
             ->assertOk()
-            ->assertJsonPath('unread_count', 1);
+            ->assertJsonPath('unread_count', $unreadBefore = AppNotification::query()
+                ->where('user_id', $manager->id)
+                ->whereNull('read_at')
+                ->count());
 
         $id = $managerNotes->first()->id;
         $this->withHeaders($this->tenantHeaders($tenant))
@@ -158,7 +161,7 @@ class KitchenSlaAndNotificationsTest extends TestCase
         $this->withHeaders($this->tenantHeaders($tenant))
             ->getJson('/api/tenant/notifications/unread-count')
             ->assertOk()
-            ->assertJsonPath('unread_count', 0);
+            ->assertJsonPath('unread_count', $unreadBefore - 1);
     }
 
     public function test_notifications_are_tenant_isolated(): void

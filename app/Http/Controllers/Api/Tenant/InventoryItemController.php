@@ -37,7 +37,7 @@ class InventoryItemController extends Controller
         if (! empty($filters['search'])) {
             $term = '%'.$filters['search'].'%';
             $query->where(function ($q) use ($term) {
-                $q->where('name', 'like', $term)->orWhere('sku', 'like', $term);
+                $q->whereLike('name', $term)->orWhereLike('sku', $term);
             });
         }
 
