@@ -12,6 +12,7 @@ enum NotificationType: string
     case LowStock = 'low_stock';
     case OrderModified = 'order_modified';
     case TableFree = 'table_free';
+    case Activity = 'activity';
 
     /**
      * @return list<string>

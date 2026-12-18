@@ -3,13 +3,19 @@
 namespace App\Services\Activity;
 
 use App\Contracts\ActivityRecorder;
+use App\Enums\NotificationSeverity;
+use App\Enums\NotificationType;
+use App\Enums\UserRole;
 use App\Models\ActivityLog;
+use App\Models\Order;
 use App\Models\User;
 use App\Services\BroadcastDispatcher;
+use App\Services\NotificationService;
 use App\Support\TenantContext;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class DatabaseActivityRecorder implements ActivityRecorder
 {
@@ -94,6 +100,10 @@ class DatabaseActivityRecorder implements ActivityRecorder
                     'created_at' => optional($log->created_at)?->toIso8601String(),
                 ]);
             }
+
+            if ($log->tenant_id) {
+                $this->notifyBell($log);
+            }
         };
 
         if (DB::transactionLevel() > 0) {
@@ -103,6 +113,78 @@ class DatabaseActivityRecorder implements ActivityRecorder
         }
 
         $persist();
+    }
+
+    /**
+     * Actions that already raise their own dedicated bell notification (or are noise).
+     *
+     * @var list<string>
+     */
+    protected const BELL_SKIP = [
+        'order.placed',
+        'order.ready',
+        'order.sla_breached',
+        'order.sla_escalated',
+        'order.item_added',
+        'order.item_removed',
+        'complaint.created',
+    ];
+
+    /**
+     * Fan a tenant activity out to the bell of every role allowed to see that module.
+     */
+    protected function notifyBell(ActivityLog $log): void
+    {
+        $action = (string) $log->action;
+        if (in_array($action, self::BELL_SKIP, true) || str_starts_with($action, 'auth.') || str_starts_with($action, 'tenant.')) {
+            return;
+        }
+
+        // Activity bell follows the staff hierarchy:
+        //  - super admin sees everyone's work (admins, managers, other staff);
+        //  - admin sees work done by managers and roles below (not super admins or other admins);
+        //  - managers and below get no activity feed (only their dedicated order alerts).
+        $actorRole = UserRole::tryFrom((string) $log->actor_role);
+        $roles = [UserRole::SuperAdmin];
+        $adminSees = ! str_starts_with($action, 'sales.')
+            && ! in_array($actorRole, [UserRole::SuperAdmin, UserRole::Admin, UserRole::PlatformSuperAdmin], true);
+        if ($adminSees) {
+            $roles[] = UserRole::Admin;
+        }
+
+        $severity = NotificationSeverity::tryFrom((string) $log->severity) ?? NotificationSeverity::Info;
+        $body = collect([$log->subject_label, $log->actor_name ? 'by '.$log->actor_name : null])
+            ->filter()
+            ->implode(' · ');
+
+        $recipients = User::query()
+            ->where('tenant_id', $log->tenant_id)
+            ->where('is_active', true)
+            ->whereIn('role', array_map(fn (UserRole $r) => $r->value, $roles))
+            ->when($log->actor_id, fn ($q) => $q->whereKeyNot($log->actor_id))
+            ->get();
+
+        try {
+            foreach ($recipients as $recipient) {
+                app(NotificationService::class)->notifyUser(
+                    $recipient,
+                    NotificationType::Activity,
+                    Str::headline(str_replace('.', ' ', $action)),
+                    $body !== '' ? $body : null,
+                    $severity,
+                    [
+                        'action' => $action,
+                        'subject_type' => $log->subject_type ? class_basename($log->subject_type) : null,
+                        'subject_id' => $log->subject_id,
+                        'actor_role' => $log->actor_role,
+                    ],
+                    null,
+                    $log->subject_type === Order::class ? (string) $log->subject_id : null,
+                );
+            }
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     protected function defaultSeverity(string $action): string

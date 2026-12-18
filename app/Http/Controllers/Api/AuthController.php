@@ -177,6 +177,7 @@ class AuthController extends Controller
                 : null,
             'role' => $user->role->value,
             'floor_id' => $user->floor_id,
+            'floor_ids' => $user->floor_ids ?? ($user->floor_id ? [$user->floor_id] : []),
             'is_active' => (bool) $user->is_active,
             'must_change_password' => (bool) $user->must_change_password,
         ];

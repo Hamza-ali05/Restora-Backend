@@ -9,7 +9,6 @@ use App\Models\Order;
 use App\Models\TableSession;
 use App\Models\TenantPaymentMethod;
 use App\Services\OrderWorkflow;
-use App\Services\TableSessionService;
 use App\Support\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -21,25 +20,23 @@ class OrderController extends Controller
     public function store(
         Request $request,
         OrderWorkflow $workflow,
-        TableSessionService $sessions,
     ): JsonResponse {
         $tenantId = TenantContext::id();
         abort_unless($tenantId, 404);
         TenantPaymentMethod::seedDefaultsFor($tenantId);
         $allowedMethods = TenantPaymentMethod::query()
             ->where('is_active', true)
-            ->pluck('method')
-            ->map(fn ($m) => $m instanceof PaymentMethod ? $m->value : (string) $m)
-            ->all();
+            ->get()
+            ->keyBy('method');
 
-        if ($allowedMethods === []) {
+        if ($allowedMethods->isEmpty()) {
             throw ValidationException::withMessages([
                 'payment_method' => ['No payment methods are available right now.'],
             ]);
         }
 
-        $acceptedMethods = $allowedMethods;
-        if (in_array(PaymentMethod::Cash->value, $allowedMethods, true)) {
+        $acceptedMethods = $allowedMethods->keys()->all();
+        if ($allowedMethods->has(PaymentMethod::Cash->value)) {
             $acceptedMethods[] = PaymentMethod::PayAtTable->value;
         }
 
@@ -56,14 +53,14 @@ class OrderController extends Controller
             'items.*.notes' => ['nullable', 'string', 'max:255'],
             'items.*.addon_ids' => ['nullable', 'array'],
             'items.*.addon_ids.*' => ['uuid'],
+            'items.*.addon_quantities' => ['nullable', 'array'],
+            'items.*.addon_quantities.*' => ['integer', 'min:1', 'max:10'],
         ]);
 
         $session = TableSession::query()
             ->where('guest_token', $data['guest_token'])
             ->active()
             ->firstOrFail();
-
-        $sessions->assertPartySizeConfirmed($session);
 
         $methodValue = $data['payment_method'] === PaymentMethod::PayAtTable->value
             ? PaymentMethod::Cash->value
@@ -72,7 +69,7 @@ class OrderController extends Controller
         $order = $workflow->place(
             $session,
             $data['items'],
-            PaymentMethod::from($methodValue),
+            $allowedMethods->get($methodValue),
             $data['notes'] ?? null,
             $data['guest_name'] ?? null,
             $data['guest_phone'] ?? null,

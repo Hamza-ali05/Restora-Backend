@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Tenant;
 
+use App\Contracts\ActivityRecorder;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
@@ -171,18 +172,21 @@ class ActivityController extends Controller
         abort_unless($tenantId, 404);
 
         $request->validate([
-            'from' => ['required', 'date'],
-            'to' => ['required', 'date', 'after_or_equal:from'],
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
         ]);
 
-        $from = $request->date('from')->startOfDay();
-        $to = $request->date('to')->endOfDay();
-        abort_if($from->diffInDays($to) > 31, 422, 'Export range cannot exceed 31 days.');
+        // Dates are optional: applyFilters() narrows by from/to only when supplied.
+        $from = $request->filled('from') ? $request->date('from')->startOfDay() : null;
+        $to = $request->filled('to') ? $request->date('to')->endOfDay() : null;
 
         $builder = $this->query->base($tenantId);
         $this->query->applyFilters($builder, $request);
         $this->query->applyRoleVisibility($builder, $user);
-        $builder->whereBetween('created_at', [$from, $to]);
+        app(ActivityRecorder::class)->record('activity.exported', null, [
+            'from' => $from?->toDateString(),
+            'to' => $to?->toDateString(),
+        ]);
 
         return $this->pdfs->download($builder, $from, $to, 'Activity history', showTenant: false);
     }

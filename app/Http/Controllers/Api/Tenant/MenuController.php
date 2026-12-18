@@ -8,6 +8,7 @@ use App\Models\MenuAddon;
 use App\Models\MenuCategory;
 use App\Models\MenuDeal;
 use App\Models\MenuItem;
+use App\Support\InputRules;
 use App\Support\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -50,6 +51,7 @@ class MenuController extends Controller
                 'name' => $addon->name,
                 'price' => (float) $addon->price,
                 'currency' => $addon->currency,
+                'image' => $addon->imageUrl(),
                 'is_available' => (bool) $addon->is_available,
                 'sort_order' => $addon->sort_order,
             ]);
@@ -65,6 +67,7 @@ class MenuController extends Controller
                 'description' => $deal->description,
                 'price' => (float) $deal->price,
                 'currency' => $deal->currency,
+                'image' => $deal->imageUrl(),
                 'is_available' => (bool) $deal->is_available,
                 'sort_order' => $deal->sort_order,
                 'item_ids' => $deal->items->pluck('id')->values()->all(),
@@ -81,6 +84,60 @@ class MenuController extends Controller
             'categories' => $categories,
             'addons' => $addons,
             'deals' => $deals,
+        ]);
+    }
+
+    /**
+     * Paginated, server-side item search: name, category name or exact price; optional category / starred filters.
+     */
+    public function items(Request $request): JsonResponse
+    {
+        $request->validate([
+            'q' => ['nullable', 'string', 'max:160'],
+            'category_id' => ['nullable', 'uuid'],
+            'starred' => ['nullable', 'boolean'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $query = MenuItem::query()
+            ->with(['category:id,name', 'addons' => fn ($q) => $q->orderBy('sort_order')->orderBy('name')])
+            ->orderByDesc('is_starred')
+            ->orderBy('sort_order')
+            ->orderBy('name');
+
+        if ($request->filled('category_id')) {
+            $query->where('menu_category_id', $request->string('category_id')->toString());
+        }
+        if ($request->boolean('starred')) {
+            $query->where('is_starred', true);
+        }
+        if ($request->filled('q')) {
+            $raw = trim($request->string('q')->toString());
+            $term = InputRules::likeTerm($raw);
+            $query->where(function ($q) use ($raw, $term) {
+                $q->whereLike('name', $term)
+                    ->orWhereHas('category', fn ($c) => $c->whereLike('name', $term));
+                if (is_numeric($raw)) {
+                    $q->orWhere('price', (float) $raw);
+                }
+            });
+        }
+
+        $page = $query->paginate($request->integer('per_page', 10));
+
+        return response()->json([
+            'items' => collect($page->items())->map(fn (MenuItem $item) => [
+                ...$this->itemPayload($item),
+                'category_name' => $item->category?->name ?? '—',
+            ])->values(),
+            'meta' => [
+                'current_page' => $page->currentPage(),
+                'last_page' => $page->lastPage(),
+                'per_page' => $page->perPage(),
+                'total' => $page->total(),
+                'from' => $page->firstItem(),
+                'to' => $page->lastItem(),
+            ],
         ]);
     }
 

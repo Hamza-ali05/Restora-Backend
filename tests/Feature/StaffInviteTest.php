@@ -17,13 +17,13 @@ class StaffInviteTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_manager_invites_manager_and_accept_sets_password_and_logs_in(): void
+    public function test_admin_invites_manager_and_accept_sets_password_and_logs_in(): void
     {
         Mail::fake();
         $tenant = Tenant::factory()->create(['slug' => 'blink', 'is_active' => true]);
-        $manager = User::factory()->manager($tenant)->create();
+        $admin = User::factory()->admin($tenant)->create();
 
-        Sanctum::actingAs($manager);
+        Sanctum::actingAs($admin);
         $response = $this->withHeaders($this->tenantHeaders($tenant))
             ->postJson('/api/tenant/staff', [
                 'first_name' => 'Wai',
@@ -63,8 +63,8 @@ class StaffInviteTest extends TestCase
         $accept = $this->withHeaders($this->tenantHeaders($tenant))
             ->postJson('/api/auth/accept-invite', [
                 'token' => $plain,
-                'password' => 'NewP@ssword123',
-                'password_confirmation' => 'NewP@ssword123',
+                'password' => 'NewP@ss123',
+                'password_confirmation' => 'NewP@ss123',
             ])
             ->assertOk();
 
@@ -79,8 +79,8 @@ class StaffInviteTest extends TestCase
         $this->withHeaders($this->tenantHeaders($tenant))
             ->postJson('/api/auth/accept-invite', [
                 'token' => $plain,
-                'password' => 'NewP@ssword123',
-                'password_confirmation' => 'NewP@ssword123',
+                'password' => 'NewP@ss123',
+                'password_confirmation' => 'NewP@ss123',
             ])
             ->assertUnprocessable();
     }
@@ -104,8 +104,8 @@ class StaffInviteTest extends TestCase
         $this->withHeaders($this->tenantHeaders($tenant))
             ->postJson('/api/auth/accept-invite', [
                 'token' => $plain,
-                'password' => 'NewP@ssword123',
-                'password_confirmation' => 'NewP@ssword123',
+                'password' => 'NewP@ss123',
+                'password_confirmation' => 'NewP@ss123',
             ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['token']);
@@ -160,7 +160,7 @@ class StaffInviteTest extends TestCase
         Mail::fake();
         $tenant = Tenant::factory()->create(['slug' => 'blink', 'is_active' => true]);
         $manager = User::factory()->manager($tenant)->create();
-        $waiter = User::factory()->manager($tenant)->create([
+        $waiter = User::factory()->waiter($tenant)->create([
             'must_change_password' => true,
             'email_verified_at' => null,
         ]);

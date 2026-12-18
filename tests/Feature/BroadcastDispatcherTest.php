@@ -196,7 +196,7 @@ class BroadcastDispatcherTest extends TestCase
             'dining_table_id' => $table->id,
             'order_number' => 'T-1001',
             'status' => OrderStatus::Accepted,
-            'payment_method' => PaymentMethod::PayAtTable,
+            'payment_method' => PaymentMethod::PayAtTable->value,
             'subtotal' => 500,
             'tax' => 0,
             'total' => 500,

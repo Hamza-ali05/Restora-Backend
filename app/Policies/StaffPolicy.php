@@ -70,8 +70,13 @@ class StaffPolicy
 
     public function canAssignRole(User $actor, UserRole $role): bool
     {
-        if (in_array($actor->role, [UserRole::SuperAdmin, UserRole::Admin], true)) {
+        if ($actor->role === UserRole::SuperAdmin) {
             return in_array($role, $this->adminAssignableRoles(), true);
+        }
+
+        // Staff can never create peers of their own role (an Admin cannot add another Admin).
+        if ($actor->role === UserRole::Admin) {
+            return $role !== UserRole::Admin && in_array($role, $this->adminAssignableRoles(), true);
         }
 
         if ($actor->role === UserRole::Manager) {

@@ -17,7 +17,7 @@ class SeatingForecastController extends Controller
     public function __invoke(Request $request): JsonResponse
     {
         return response()->json([
-            'tables' => $this->engine->forecast(null, ManagerFloorScope::id($request->user())),
+            'tables' => $this->engine->forecast(null, ManagerFloorScope::ids($request->user()) ?: null),
         ]);
     }
 }

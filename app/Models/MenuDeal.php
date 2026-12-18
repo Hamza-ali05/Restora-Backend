@@ -19,6 +19,7 @@ class MenuDeal extends Model
         'name',
         'description',
         'price',
+        'image_path',
         'currency',
         'is_available',
         'sort_order',
@@ -39,5 +40,10 @@ class MenuDeal extends Model
     public function items(): BelongsToMany
     {
         return $this->belongsToMany(MenuItem::class, 'menu_deal_item');
+    }
+
+    public function imageUrl(): ?string
+    {
+        return $this->image_path ? url('storage/'.$this->image_path) : null;
     }
 }

@@ -54,6 +54,8 @@
     .header {
       width: 100%;
       margin-bottom: 14px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid #e4d8c5;
     }
 
     .header-table {
@@ -67,7 +69,7 @@
     }
 
     .logo-wrap {
-      width: 120px;
+      width: 50%;
       height: 48px;
       text-align: left;
     }
@@ -94,7 +96,7 @@
 
     .header-center {
       text-align: center;
-      padding: 0 10px;
+      padding: 10px 10px 0;
     }
 
     .doc-kicker {
@@ -265,8 +267,29 @@
       padding-top: 6px;
     }
 
-    .footer-note .page-no {
-      float: right;
+    .footer-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .footer-table td {
+      width: 40%;
+      vertical-align: bottom;
+      color: #5a4d3d;
+      line-height: 1.4;
+    }
+
+    .footer-table td strong {
+      color: #2c2419;
+    }
+
+    .footer-table td.right {
+      text-align: right;
+    }
+
+    .footer-table td.page-no {
+      width: 20%;
+      text-align: center;
       color: #98774d;
       font-weight: bold;
     }
@@ -362,16 +385,18 @@
               <span class="logo-fallback">Restora</span>
             @endif
           </td>
-          <td class="header-center">
-            <p class="doc-kicker">Platform Service Agreement</p>
-            <h1 class="doc-title">Service &amp; Data Partnership</h1>
-          </td>
           <td class="logo-wrap right">
             @if ($restaurantLogoSrc)
               <img src="{{ $restaurantLogoSrc }}" alt="{{ $tenant->name }}">
             @else
               <span class="logo-fallback">{{ \Illuminate\Support\Str::limit($tenant->name, 14, '') }}</span>
             @endif
+          </td>
+        </tr>
+        <tr>
+          <td class="header-center" colspan="2">
+            <p class="doc-kicker">Platform Service Agreement</p>
+            <h1 class="doc-title">Service &amp; Data Partnership</h1>
           </td>
         </tr>
       </table>
@@ -497,8 +522,13 @@
     </div>
 
     <div class="footer-note">
-      Restora × {{ $tenant->name }} — Confidential service agreement
-      <span class="page-no">Page 1 of 2</span>
+      <table class="footer-table">
+        <tr>
+          <td><strong>Restora, Nexvative Technologies</strong><br>G-15, Islamabad, Pakistan</td>
+          <td class="page-no">Page 1 of 2</td>
+          <td class="right"><strong>{{ $tenant->name }}</strong><br>{{ $address ?: '—' }}</td>
+        </tr>
+      </table>
     </div>
     <div class="band-bottom"></div>
   </div>
@@ -517,16 +547,18 @@
               <span class="logo-fallback">Restora</span>
             @endif
           </td>
-          <td class="header-center">
-            <p class="doc-kicker">{{ $agreementNumber }}</p>
-            <h1 class="doc-title" style="font-size:13pt;">Terms, Suspension &amp; Signatures</h1>
-          </td>
           <td class="logo-wrap right">
             @if ($restaurantLogoSrc)
               <img src="{{ $restaurantLogoSrc }}" alt="{{ $tenant->name }}">
             @else
               <span class="logo-fallback">{{ \Illuminate\Support\Str::limit($tenant->name, 14, '') }}</span>
             @endif
+          </td>
+        </tr>
+        <tr>
+          <td class="header-center" colspan="2">
+            <p class="doc-kicker">{{ $agreementNumber }}</p>
+            <h1 class="doc-title" style="font-size:13pt;">Terms, Suspension &amp; Signatures</h1>
           </td>
         </tr>
       </table>
@@ -610,8 +642,13 @@
     </table>
 
     <div class="footer-note">
-      Restora × {{ $tenant->name }} — Confidential service agreement
-      <span class="page-no">Page 2 of 2</span>
+      <table class="footer-table">
+        <tr>
+          <td><strong>Restora, Nexvative Technologies</strong><br>G-15, Islamabad, Pakistan</td>
+          <td class="page-no">Page 2 of 2</td>
+          <td class="right"><strong>{{ $tenant->name }}</strong><br>{{ $address ?: '—' }}</td>
+        </tr>
+      </table>
     </div>
     <div class="band-bottom"></div>
   </div>

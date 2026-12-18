@@ -31,6 +31,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Validation\Rules\Password;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -50,6 +51,9 @@ class AppServiceProvider extends ServiceProvider
         Model::preventLazyLoading(! $this->app->isProduction());
 
         Gate::policy(User::class, StaffPolicy::class);
+
+        // System-wide password policy: 8–12 chars mixing letters, numbers and symbols.
+        Password::defaults(fn () => Password::min(8)->max(12)->letters()->numbers()->symbols());
 
         // ActivityLog is intentionally unscoped globally (platform SA needs all tenants).
         // On tenant routes, bind only logs that belong to the current restaurant.

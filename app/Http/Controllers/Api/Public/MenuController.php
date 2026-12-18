@@ -56,6 +56,7 @@ class MenuController extends Controller
                             'name' => $addon->name,
                             'price' => (float) $addon->price,
                             'currency' => $addon->currency,
+                            'image' => $addon->imageUrl(),
                         ])->values()->all(),
                     ])->values()->all(),
                 ])
@@ -75,6 +76,7 @@ class MenuController extends Controller
                     'description' => $deal->description,
                     'price' => (float) $deal->price,
                     'currency' => $deal->currency,
+                    'image' => $deal->imageUrl(),
                     'items' => $deal->items->map(fn ($item) => [
                         'id' => $item->id,
                         'name' => $item->name,
@@ -96,6 +98,7 @@ class MenuController extends Controller
                     'name' => $addon->name,
                     'price' => (float) $addon->price,
                     'currency' => $addon->currency,
+                    'image' => $addon->imageUrl(),
                 ])
                 ->values()
                 ->all();
@@ -121,7 +124,8 @@ class MenuController extends Controller
             ->orderBy('label')
             ->get()
             ->map(fn (TenantPaymentMethod $row) => [
-                'method' => $row->method->value,
+                'method' => $row->method,
+                'tax_rate_percent' => (float) $row->tax_rate_percent,
                 'label' => $row->label,
                 'icon' => $row->icon,
             ])

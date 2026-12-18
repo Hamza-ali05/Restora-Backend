@@ -24,9 +24,11 @@ class ComplaintController extends Controller
             'floor_id' => ['sometimes', 'uuid'],
         ]);
 
-        $scopedFloorId = ManagerFloorScope::id($request->user());
-        if ($scopedFloorId) {
-            $filters['floor_id'] = $scopedFloorId;
+        $scopedFloorIds = ManagerFloorScope::ids($request->user());
+        if ($scopedFloorIds !== []) {
+            $filters['floor_id'] = isset($filters['floor_id']) && in_array($filters['floor_id'], $scopedFloorIds, true)
+                ? $filters['floor_id']
+                : $scopedFloorIds;
         }
 
         $page = $complaints->list($filters);

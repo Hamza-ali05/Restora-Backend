@@ -35,12 +35,33 @@ class SupportMessageController extends Controller
         ]);
     }
 
+    public function stats(): JsonResponse
+    {
+        $counts = SupportMessage::query()
+            ->selectRaw('status, COUNT(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        return response()->json([
+            'new' => (int) ($counts['new'] ?? 0),
+            'read' => (int) ($counts['read'] ?? 0),
+            'resolved' => (int) ($counts['resolved'] ?? 0),
+        ]);
+    }
+
+    public function markAllRead(): JsonResponse
+    {
+        $marked = SupportMessage::query()->where('status', 'new')->update(['status' => 'read']);
+
+        return response()->json([
+            'marked' => $marked,
+            'unread_count' => SupportMessage::unreadCount(),
+        ]);
+    }
+
     public function show(SupportMessage $supportMessage): JsonResponse
     {
-        if ($supportMessage->status === 'new') {
-            $supportMessage->update(['status' => 'read']);
-        }
-
+        // Opening a message no longer changes its status — staff mark it read/resolved explicitly.
         return response()->json([
             'message' => $this->payload($supportMessage->fresh()),
             'unread_count' => SupportMessage::unreadCount(),
@@ -50,7 +71,7 @@ class SupportMessageController extends Controller
     public function update(Request $request, SupportMessage $supportMessage): JsonResponse
     {
         $data = $request->validate([
-            'status' => ['required', Rule::in(['new', 'read', 'resolved'])],
+            'status' => ['required', Rule::in(['read', 'resolved'])],
         ]);
 
         $supportMessage->update($data);

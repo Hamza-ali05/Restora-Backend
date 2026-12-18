@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use App\Enums\OrderStatus;
-use App\Enums\PaymentMethod;
 use App\Enums\RejectionReasonCode;
 use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -28,6 +27,7 @@ class Order extends Model
         'payment_method',
         'subtotal',
         'tax',
+        'tax_rate_percent',
         'total',
         'currency',
         'notes',
@@ -55,7 +55,6 @@ class Order extends Model
     {
         return [
             'status' => OrderStatus::class,
-            'payment_method' => PaymentMethod::class,
             'rejection_reason_code' => RejectionReasonCode::class,
             'subtotal' => 'decimal:2',
             'tax' => 'decimal:2',

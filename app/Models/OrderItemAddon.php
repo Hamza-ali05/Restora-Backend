@@ -19,6 +19,7 @@ class OrderItemAddon extends Model
         'order_item_id',
         'menu_addon_id',
         'name',
+        'quantity',
         'unit_price',
     ];
 

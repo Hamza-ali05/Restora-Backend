@@ -18,6 +18,7 @@ class MenuAddon extends Model
         'tenant_id',
         'name',
         'price',
+        'image_path',
         'currency',
         'is_available',
         'sort_order',
@@ -38,5 +39,10 @@ class MenuAddon extends Model
     public function items(): BelongsToMany
     {
         return $this->belongsToMany(MenuItem::class, 'menu_item_addon');
+    }
+
+    public function imageUrl(): ?string
+    {
+        return $this->image_path ? url('storage/'.$this->image_path) : null;
     }
 }

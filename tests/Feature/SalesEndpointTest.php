@@ -65,7 +65,8 @@ class SalesEndpointTest extends TestCase
             ->getJson('/api/tenant/sales?date='.now()->toDateString())
             ->assertOk()
             ->assertJsonPath('summary.completed_orders', 1)
-            ->assertJsonPath('summary.gross_sales', 1500)
+            ->assertJsonPath('summary.total', 1500)
+            ->assertJsonPath('summary.gross_sales', 1300)
             ->assertJsonPath('total', 1);
     }
 
@@ -80,7 +81,7 @@ class SalesEndpointTest extends TestCase
             'table_session_id' => $sessionId,
             'order_number' => 'O-'.Str::upper(Str::random(6)),
             'status' => OrderStatus::Pending,
-            'payment_method' => PaymentMethod::PayAtTable,
+            'payment_method' => PaymentMethod::PayAtTable->value,
             'subtotal' => 100,
             'tax' => 0,
             'total' => 100,

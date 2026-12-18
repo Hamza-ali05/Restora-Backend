@@ -133,6 +133,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
             Route::get('/support-messages', [SupportMessageController::class, 'index']);
             Route::get('/support-messages/unread-count', [SupportMessageController::class, 'unreadCount']);
+            Route::post('/support-messages/read-all', [SupportMessageController::class, 'markAllRead']);
+            Route::get('/support-messages/stats', [SupportMessageController::class, 'stats']);
             Route::get('/support-messages/{supportMessage}', [SupportMessageController::class, 'show']);
             Route::patch('/support-messages/{supportMessage}', [SupportMessageController::class, 'update']);
 
@@ -147,16 +149,19 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::middleware('role:super_admin,admin,manager')->group(function () {
             Route::get('/activity', [TenantActivityController::class, 'index']);
             Route::get('/activity/summary', [TenantActivityController::class, 'summary']);
-            Route::get('/activity/export.csv', [TenantActivityController::class, 'export'])
-                ->middleware('throttle:activity-export');
-            Route::get('/activity/export.pdf', [TenantActivityController::class, 'exportPdf'])
-                ->middleware('throttle:activity-export');
+            Route::middleware('role:super_admin,admin')->group(function () {
+                Route::get('/activity/export.csv', [TenantActivityController::class, 'export'])
+                    ->middleware('throttle:activity-export');
+                Route::get('/activity/export.pdf', [TenantActivityController::class, 'exportPdf'])
+                    ->middleware('throttle:activity-export');
+            });
             Route::get('/activity/{activityLog}', [TenantActivityController::class, 'show']);
 
             Route::get('/menu', [TenantMenuController::class, 'index']);
             Route::post('/menu/categories', [TenantMenuController::class, 'storeCategory']);
             Route::patch('/menu/categories/{menuCategory}', [TenantMenuController::class, 'updateCategory']);
             Route::delete('/menu/categories/{menuCategory}', [TenantMenuController::class, 'destroyCategory']);
+            Route::get('/menu/items', [TenantMenuController::class, 'items']);
             Route::post('/menu/items', [TenantMenuController::class, 'storeItem']);
             Route::match(['patch', 'post'], '/menu/items/{menuItem}', [TenantMenuController::class, 'updateItem']);
             Route::delete('/menu/items/{menuItem}', [TenantMenuController::class, 'destroyItem']);
@@ -175,11 +180,14 @@ Route::middleware('auth:sanctum')->group(function () {
 
         Route::middleware('role:super_admin,admin')->group(function () {
             Route::get('/payment-methods', [TenantPaymentMethodController::class, 'index']);
+            Route::post('/payment-methods', [TenantPaymentMethodController::class, 'store']);
             Route::patch('/payment-methods/{paymentMethod}', [TenantPaymentMethodController::class, 'update']);
+            Route::delete('/payment-methods/{paymentMethod}', [TenantPaymentMethodController::class, 'destroy']);
         });
 
         Route::middleware('role:super_admin')->group(function () {
             Route::get('/sales', SalesController::class);
+            Route::get('/sales/export', [SalesController::class, 'exportPdf']);
         });
 
         Route::middleware('role:super_admin,admin,manager')->group(function () {
@@ -199,10 +207,8 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/tables', [DiningTableController::class, 'index']);
             Route::post('/tables', [DiningTableController::class, 'store']);
             Route::post('/tables/bulk', [DiningTableController::class, 'bulkStore']);
-            Route::post('/tables/merge', [DiningTableController::class, 'merge']);
             Route::patch('/tables/{diningTable}', [DiningTableController::class, 'update']);
             Route::delete('/tables/{diningTable}', [DiningTableController::class, 'destroy']);
-            Route::post('/tables/{diningTable}/unmerge', [DiningTableController::class, 'unmerge']);
             Route::post('/tables/{diningTable}/status', [DiningTableController::class, 'updateStatus']);
             Route::get('/tables/{diningTable}/qr.svg', [QrExportController::class, 'tableSvg']);
             Route::get('/tables/{diningTable}/qr.pdf', [QrExportController::class, 'tablePdf']);

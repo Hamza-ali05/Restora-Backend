@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\SupportMessage;
+use App\Support\InputRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -12,9 +13,12 @@ class ContactController extends Controller
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'name' => ['required', 'string', 'max:150'],
-            'email' => ['required', 'email', 'max:255'],
+            'name' => ['required', ...InputRules::name(), 'max:150'],
+            'email' => ['required', ...InputRules::email()],
             'message' => ['required', 'string', 'max:5000'],
+        ], [
+            'name.regex' => InputRules::NAME_MESSAGE,
+            'email.regex' => InputRules::EMAIL_MESSAGE,
         ]);
 
         // Always persist platform contact submissions for the support inbox.

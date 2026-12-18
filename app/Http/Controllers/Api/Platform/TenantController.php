@@ -12,6 +12,7 @@ use App\Models\SubscriptionPayment;
 use App\Models\Tenant;
 use App\Models\TenantSubscription;
 use App\Models\User;
+use App\Support\InputRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -49,7 +50,7 @@ class TenantController extends Controller
     public function index(): JsonResponse
     {
         $tenants = Tenant::query()
-            ->withCount('users')
+            ->withCount(['users', 'diningTables'])
             ->orderByDesc('created_at')
             ->get()
             ->map(fn (Tenant $tenant) => $this->tenantPayload($tenant));
@@ -60,17 +61,18 @@ class TenantController extends Controller
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'restaurant_name' => ['required', 'string', 'max:255'],
+            'restaurant_name' => ['required', ...InputRules::name()],
             'address_line_1' => ['required', 'string', 'max:255'],
             'address_line_2' => ['nullable', 'string', 'max:255'],
-            'contact_person_name' => ['required', 'string', 'max:255'],
-            'owner_name' => ['required', 'string', 'max:255'],
+            'contact_person_name' => ['required', ...InputRules::name()],
+            'owner_name' => ['required', ...InputRules::name()],
             'owner_cnic' => ['nullable', 'string', 'regex:/^\d{5}-\d{7}-\d$/'],
+            'max_tables' => ['nullable', 'integer', 'min:1', 'max:100000'],
             'contact_number' => ['required', 'string', 'max:30', 'regex:/^03\d{2}-?\d{7}$/'],
             'other_contact_number' => ['required', 'string', 'max:30', 'regex:/^03\d{2}-?\d{7}$/'],
-            'email' => ['required', 'email', 'max:255', 'unique:users,email', 'unique:tenants,email'],
+            'email' => ['required', ...InputRules::email(), 'unique:users,email', 'unique:tenants,email'],
             'password' => ['required', 'confirmed', Password::defaults()],
-            'logo' => ['nullable', 'file', 'mimes:png', 'max:2048'],
+            'logo' => ['nullable', ...InputRules::image()],
             'feature_ids' => ['required', 'array', 'min:1'],
             'feature_ids.*' => [
                 'uuid',
@@ -78,7 +80,7 @@ class TenantController extends Controller
             ],
             'billing_period' => ['required', 'in:monthly,yearly'],
             'discount_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
-        ]);
+        ], self::fieldMessages());
 
         $features = $this->resolveActiveFeatures($data['feature_ids']);
 
@@ -123,6 +125,7 @@ class TenantController extends Controller
                     'contact_person_name' => $data['contact_person_name'],
                     'owner_name' => $data['owner_name'],
                     'owner_cnic' => $data['owner_cnic'] ?? null,
+                    'max_tables' => $data['max_tables'] ?? null,
                     'logo' => $logoPath,
                     'is_active' => true,
                     'restaurant_qr_token' => (string) Str::uuid(),
@@ -210,18 +213,19 @@ class TenantController extends Controller
         $this->assertAdminPassword($request);
 
         $data = $request->validate([
-            'name' => ['sometimes', 'string', 'max:255'],
-            'restaurant_name' => ['sometimes', 'string', 'max:255'],
+            'name' => ['sometimes', ...InputRules::name()],
+            'restaurant_name' => ['sometimes', ...InputRules::name()],
             'address_line_1' => ['sometimes', 'required', 'string', 'max:255'],
             'address_line_2' => ['sometimes', 'nullable', 'string', 'max:255'],
-            'contact_person_name' => ['sometimes', 'required', 'string', 'max:255'],
-            'owner_name' => ['sometimes', 'required', 'string', 'max:255'],
+            'contact_person_name' => ['sometimes', 'required', ...InputRules::name()],
+            'owner_name' => ['sometimes', 'required', ...InputRules::name()],
             'owner_cnic' => ['sometimes', 'nullable', 'string', 'regex:/^\d{5}-\d{7}-\d$/'],
+            'max_tables' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:100000'],
             'contact_number' => ['sometimes', 'string', 'max:30', 'regex:/^03\d{2}-?\d{7}$/'],
             'other_contact_number' => ['sometimes', 'string', 'max:30', 'regex:/^03\d{2}-?\d{7}$/'],
-            'email' => ['sometimes', 'email', 'max:255', 'unique:tenants,email,'.$tenant->id],
+            'email' => ['sometimes', ...InputRules::email(), 'unique:tenants,email,'.$tenant->id],
             'is_active' => ['sometimes', 'boolean'],
-            'logo' => ['nullable', 'file', 'mimes:png', 'max:2048'],
+            'logo' => ['nullable', ...InputRules::image()],
             'feature_ids' => ['sometimes', 'array', 'min:1'],
             'feature_ids.*' => [
                 'uuid',
@@ -230,7 +234,7 @@ class TenantController extends Controller
             'billing_period' => ['sometimes', 'in:monthly,yearly'],
             'discount_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'admin_password' => ['required', 'string'],
-        ]);
+        ], self::fieldMessages());
 
         unset($data['admin_password']);
 
@@ -258,7 +262,7 @@ class TenantController extends Controller
 
         $before = $tenant->only([
             'name', 'slug', 'email', 'contact_number', 'other_contact_number',
-            'address_line_1', 'address_line_2', 'contact_person_name', 'owner_name', 'owner_cnic', 'is_active',
+            'address_line_1', 'address_line_2', 'contact_person_name', 'owner_name', 'owner_cnic', 'max_tables', 'is_active',
         ]);
 
         DB::transaction(function () use ($tenant, $data, $featureIds, $billingPeriod, $discountInput) {
@@ -286,7 +290,7 @@ class TenantController extends Controller
             'before' => $before,
             'after' => $fresh->only([
                 'name', 'slug', 'email', 'contact_number', 'other_contact_number',
-                'address_line_1', 'address_line_2', 'contact_person_name', 'owner_name', 'owner_cnic', 'is_active',
+                'address_line_1', 'address_line_2', 'contact_person_name', 'owner_name', 'owner_cnic', 'max_tables', 'is_active',
             ]),
             'subscription_changed' => $featureIds !== null || $billingPeriod !== null || $discountInput !== null,
         ]);
@@ -364,6 +368,19 @@ class TenantController extends Controller
     /**
      * @return array<string, mixed>
      */
+    /** @return array<string, string> */
+    protected static function fieldMessages(): array
+    {
+        return [
+            'restaurant_name.regex' => InputRules::NAME_MESSAGE,
+            'name.regex' => InputRules::NAME_MESSAGE,
+            'contact_person_name.regex' => InputRules::NAME_MESSAGE,
+            'owner_name.regex' => InputRules::NAME_MESSAGE,
+            'email.regex' => InputRules::EMAIL_MESSAGE,
+            'logo.max' => 'The logo may not be larger than 250 KB.',
+        ];
+    }
+
     protected function tenantPayload(Tenant $tenant): array
     {
         $tenant->loadMissing('features');
@@ -381,11 +398,13 @@ class TenantController extends Controller
             'contact_person_name' => $tenant->contact_person_name,
             'owner_name' => $tenant->owner_name,
             'owner_cnic' => $tenant->owner_cnic,
+            'max_tables' => $tenant->max_tables,
             'full_address' => $tenant->full_address,
             'location' => $tenant->full_address,
             'logo' => $tenant->logoUrl(),
             'is_active' => $tenant->is_active,
             'users_count' => $tenant->users_count ?? $tenant->users()->count(),
+            'tables_count' => $tenant->dining_tables_count ?? $tenant->diningTables()->count(),
             'url' => $tenant->url(),
             'has_signed_agreement' => (bool) $tenant->signed_agreement_path,
             'signed_agreement_url' => $tenant->signedAgreementUrl(),
